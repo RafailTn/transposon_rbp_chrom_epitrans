@@ -60,7 +60,57 @@ strand on this library. That is re-derived here from the stored raw strand and
 asserted, never assumed -- getting it backwards swaps sense and antisense, which
 is the entire question.
 
+ABUNDANCE MATCHING -- WHY THE FIRST VERSION'S REFERENCES WERE WRONG. The
+distal fraction of a source rises steeply with how many contacts it makes
+(pre-mRNA genes: 0.195 in the lowest decile to 0.817 in the highest). The first
+version matched on the wrong unit in both references:
+
+  * the pre-mRNA decile was looked up with a category's TOTAL contacts (summed
+    over hundreds of copies) against PER-GENE totals. A typical intergenic copy
+    makes ~5 contacts, yet 95 of 337 categories were scored against the top
+    gene decile -- an expectation set by the most transcribed genes in the cell;
+  * the shift null moved intergenic copies anywhere on the chromosome, so about
+    half landed in gene bodies, and its ratio-of-sums was dominated by the few
+    shifted copies landing in highly transcribed genes. null_mean came out ~0.67
+    for EVERY category while the observed fractions (0.19-0.43) sat exactly in
+    the low-abundance pre-mRNA range.
+
+Low per-copy abundance alone therefore predicted "below null" everywhere, which
+is what was reported as "TE RNA is more locally tethered than its position
+predicts". This version fixes both:
+
+  * --null-space intergenic (default): copies are shifted inside the
+    concatenated INTERGENIC space of their chromosome (genome minus every
+    GENCODE gene record, any biotype, both strands -- the same definition that
+    made them `intergenic`), one rigid offset per (chromosome, shift). Same
+    construction as Eligible.shift in src/enrich_permutation.py.
+    --null-space genome reproduces the first version's draws exactly (same RNG
+    sequence), so its null_mean_raw column equals the old null_mean.
+  * Every copy, observed or shifted, is put in an ABUNDANCE STRATUM by its own
+    contact count in that orientation channel (log2 bins: 0, 1, 2-3, 4-7, ...;
+    all dclasses, so strata do not depend on --statistic and the tallies stay
+    statistic-independent). The null is DIRECTLY STANDARDISED: per shift, the
+    null fraction in each stratum is weighted by the observed category's
+    denominator in that stratum. Observed and null are then compared at the same
+    per-copy abundance. Strata where the null has no mass are reported as
+    w_unmatched and left out of both sides (stat_frac_matched).
+  * The pre-mRNA reference is matched per SOURCE, not per category: protein-
+    coding introns (sense channel) are tiled into --ref-window bp windows, each
+    window is a source stratified exactly like a copy, and premrna_ref is the
+    same direct standardisation over those windows. It is a SCALE reference,
+    not a null: on a synthetic fixture where TE copies were pure intergenic
+    background (no TE effect at all), obs - premrna_ref still came out ~ -0.1,
+    because a pre-mRNA window with few contacts still sits inside a
+    transcribed gene. Inference comes from the matched shift null (z, q, q_lo).
+
+CALIBRATION. --scramble relocates the observed anchors once, by a draw from the
+same null, before anything is counted. The observed arm is then itself a null
+draw and the truth is exactly zero, so a correctly specified test gives no
+q < 0.05 in either direction. Run it after any change to the null.
+
 Usage: trans_test.py [--shifts N] [--class CLASS] [--min-contacts N]
+                     [--statistic S] [--min-mapq N] [--null-space {intergenic,genome}]
+                     [--strata N] [--ref-window BP] [--scramble] [--gencode GTF]
 """
 import argparse
 import gzip
@@ -77,8 +127,13 @@ ARR = os.path.join(PROJ, "data", "imargi")
 PAIRS = os.path.join(PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")
 KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
 CLS = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
-GENCODE = os.path.expanduser(
-    "~/Downloads/hg38/gencode.v47.primary_assembly.annotation.gtf.gz")
+# Project-relative, and the SAME release 08_partition_copies.py classed the
+# copies against (src/chrrna/README.md), so "intergenic" and the intron baseline
+# come from one annotation. Override with --gencode. The committed tables up to
+# the abundance-matching rework were built from
+# ~/Downloads/hg38/gencode.v47.primary_assembly.annotation.gtf.gz; pass that
+# path to reproduce them exactly.
+GENCODE = os.path.join(PROJ, "data", "gencode.v48.annotation.gtf.gz")
 OUT = os.path.join(PROJ, "results", "imargi")
 
 # Measured by check_pairs.py on this file: strand1 is inverted, so an RNA end
@@ -115,6 +170,24 @@ def parse_args():
                         "present by design; raising this is the test for "
                         "whether a distal signal is really mismapping. Costs "
                         "depth on exactly the young subfamilies it protects.")
+    p.add_argument("--gencode", default=GENCODE,
+                   help="GENCODE GTF: gene records define the intergenic shift "
+                        "space, protein-coding introns the pre-mRNA reference")
+    p.add_argument("--null-space", choices=("intergenic", "genome"),
+                   default="intergenic",
+                   help="where copies are shifted. intergenic (default) keeps "
+                        "them in the class they were selected from; genome is "
+                        "the first version's null, kept to show the difference")
+    p.add_argument("--strata", type=int, default=14,
+                   help="abundance strata: 0 contacts, then log2 bins 1, 2-3, "
+                        "4-7, ...; the last bin is open-ended. 1 disables "
+                        "stratification (the first version's ratio of sums)")
+    p.add_argument("--ref-window", type=int, default=1000,
+                   help="bp per pre-mRNA intron window for the per-source "
+                        "reference")
+    p.add_argument("--scramble", action="store_true",
+                   help="calibration: relocate the observed anchors once by a "
+                        "null draw before counting; no q < 0.05 should result")
     p.add_argument("--statistic", choices=("distal", "cisdistal", "trans"),
                    default="distal",
                    help="which reduction of the dclass triple to test. "
@@ -185,12 +258,12 @@ def merge(iv):
     return o
 
 
-def read_gencode_introns():
+def read_gencode_introns(path=GENCODE):
     """Per-gene intron intervals for protein-coding genes: gene span minus that
     gene's own merged exons. Per gene, not globally merged, so the baseline keeps
     per-source contact counts and can be stratified by abundance."""
     span, ex = {}, defaultdict(list)
-    with gzip.open(GENCODE, "rt") as fh:
+    with gzip.open(path, "rt") as fh:
         for line in fh:
             if line[0] == "#":
                 continue
@@ -300,27 +373,213 @@ def tally(cnt, plus, groups, ngroup):
     return out
 
 
+def read_gene_spans(path=GENCODE):
+    """chrom -> merged 1-based inclusive spans of EVERY gene record, any biotype,
+    either strand. This is the genic space 08_partition_copies.py tests copies
+    against, so its complement is exactly where an `intergenic` copy can sit."""
+    raw = defaultdict(list)
+    with gzip.open(path, "rt") as fh:
+        for line in fh:
+            if line[0] == "#":
+                continue
+            f = line.split("\t", 5)
+            if len(f) > 4 and f[2] == "gene":
+                raw[f[0]].append((int(f[3]), int(f[4])))
+    if not raw:
+        sys.exit("no gene records in %s" % path)
+    return {c: merge(v) for c, v in raw.items()}
+
+
+def intergenic_segments(spans, L):
+    """[1, L] minus merged gene spans -> (starts, ends), 1-based inclusive."""
+    s, prev = [], 1
+    e = []
+    for a, b in spans:
+        if a > prev:
+            s.append(prev)
+            e.append(min(a - 1, L))
+        prev = max(prev, b + 1)
+        if prev > L:
+            break
+    if prev <= L:
+        s.append(prev)
+        e.append(L)
+    return np.array(s, np.int64), np.array(e, np.int64)
+
+
+class FlatSpace:
+    """Disjoint 1-based segments of one chromosome, concatenated into a flat
+    coordinate [0, total). The single-chromosome form of Eligible in
+    src/enrich_permutation.py: a rigid shift is one offset added mod total to
+    every copy's flat start, so the spacing between copies -- measured inside
+    the eligible space -- is preserved and only the phase is random."""
+
+    def __init__(self, seg_s, seg_e):
+        self.s = np.asarray(seg_s, np.int64)
+        self.l = np.asarray(seg_e, np.int64) - self.s + 1
+        self.cum = np.cumsum(self.l)
+        self.off = self.cum - self.l
+        self.total = int(self.cum[-1]) if self.cum.size else 0
+
+    def inside(self, pos):
+        if self.total == 0:
+            return np.zeros(pos.size, bool)
+        j = np.searchsorted(self.s, pos, side="right") - 1
+        jc = np.clip(j, 0, self.s.size - 1)
+        return (j >= 0) & (pos < self.s[jc] + self.l[jc])
+
+    def to_flat(self, pos):
+        """Genomic -> flat, ONLY for positions inside a segment (raises
+        otherwise, rather than silently snapping a gap position onto the
+        preceding segment, which is the bug Eligible.to_flat once had)."""
+        ok = self.inside(pos)
+        if not ok.all():
+            raise ValueError("%d positions outside the flat space" % (~ok).sum())
+        j = np.searchsorted(self.s, pos, side="right") - 1
+        return self.off[j] + (pos - self.s[j])
+
+    def to_genomic(self, flat):
+        k = np.searchsorted(self.cum, flat, side="right")
+        return self.s[k] + (flat - self.off[k])
+
+
+def stratum(n, S):
+    """Abundance stratum of a source from its contact count: 0 for none, then
+    log2 bins (1, 2-3, 4-7, ...), the last bin open-ended."""
+    n = np.asarray(n)
+    s = np.zeros(n.shape, np.int64)
+    pos = n > 0
+    if pos.any():
+        s[pos] = np.minimum(np.floor(np.log2(n[pos])).astype(np.int64) + 1, S - 1)
+    return s
+
+
+def tally_strat(cnt, plus, groups, ngroup, S):
+    """cnt (6,n) -> per-group (ngroup, 2, S, 3): [same|opp] x stratum x dclass,
+    plus the per-copy triples (n, 2, 3). Summing axis 2 gives tally()."""
+    same, opp = orient_rows(plus)
+    idx = np.arange(cnt.shape[1])
+    out = np.zeros((ngroup, 2, S, 3), np.int64)
+    per = np.zeros((cnt.shape[1], 2, 3), np.int64)
+    for oi, base in enumerate((same, opp)):
+        t = np.stack([cnt[base + d, idx] for d in range(3)], axis=1).astype(np.int64)
+        per[:, oi] = t
+        g = groups * S + stratum(t.sum(1), S)
+        for d in range(3):
+            out[:, oi, :, d] = np.bincount(
+                g, weights=t[:, d], minlength=ngroup * S).reshape(ngroup, S)
+    return out, per
+
+
+def premrna_windows(introns_c, W):
+    """Protein-coding introns of one chromosome -> fixed W-bp windows
+    (starts, ends, plus), 1-based inclusive; a remainder shorter than W at the
+    end of an intron is dropped so every source has the same footprint."""
+    a, b, pl = [], [], []
+    for iv, plus in introns_c:
+        for x, y in iv:
+            a.append(x); b.append(y); pl.append(plus)
+    if not a:
+        z = np.empty(0, np.int64)
+        return z, z, np.empty(0, bool)
+    a = np.array(a, np.int64); b = np.array(b, np.int64); pl = np.array(pl, bool)
+    nw = (b - a + 1) // W
+    k = nw > 0
+    a, nw, pl = a[k], nw[k], pl[k]
+    rep = np.repeat(np.arange(a.size), nw)
+    within = np.arange(int(nw.sum())) - np.repeat(np.cumsum(nw) - nw, nw)
+    ws = a[rep] + within * W
+    return ws, ws + W - 1, pl[rep]
+
+
+def standardise(o, null=None, ref=None):
+    """Direct standardisation of one category.
+
+    o:    (S, 3) observed stratum x dclass tally.
+    null: (K, S, 3) shifted tallies, or None.
+    ref:  (S, 3) pre-mRNA window tally, or None.
+
+    Weights are the observed statistic-denominator per stratum, restricted to
+    strata where the reference has mass; obs and reference fractions are then
+    weighted the same way, so they are compared at equal per-copy abundance.
+    """
+    onum, oden = reduce_stat(o)
+    out = {"frac_all": onum.sum() / oden.sum() if oden.sum() else float("nan")}
+    tot = oden.sum()
+    if null is not None:
+        nnum, nden = reduce_stat(null)                    # (K, S)
+        pnum, pden = nnum.sum(0), nden.sum(0)
+        M = (oden > 0) & (pden > 0)
+        out["w_unmatched"] = float(oden[~M].sum() / tot) if tot else float("nan")
+        if M.any():
+            w = oden[M] / oden[M].sum()
+            fpool = pnum[M] / pden[M]
+            nd = nden[:, M]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                fk = np.where(nd > 0, nnum[:, M] / np.where(nd > 0, nd, 1), fpool[None, :])
+            out["null_k"] = fk @ w
+            out["fallback"] = float(((nd == 0) * w[None, :]).sum() / nd.shape[0])
+            out["frac_matched"] = float(onum[M].sum() / oden[M].sum())
+        # Unstratified null exactly as the first version computed it: the mean
+        # over shifts of each shift's own ratio of sums (not one pooled ratio).
+        tnum, tden = nnum.sum(1), nden.sum(1)
+        okk = tden > 0
+        out["null_raw"] = float((tnum[okk] / tden[okk]).mean()) if okk.any() else float("nan")
+    if ref is not None:
+        rnum, rden = reduce_stat(ref)
+        M2 = (oden > 0) & (rden > 0)
+        out["w_unmatched_ref"] = float(oden[~M2].sum() / tot) if tot else float("nan")
+        out["ref"] = (float((oden[M2] / oden[M2].sum()) @ (rnum[M2] / rden[M2]))
+                      if M2.any() else float("nan"))
+    return out
+
+
+def bh_q(ps):
+    """BH over the finite entries of a list; returns a list aligned to ps."""
+    q = [float("nan")] * len(ps)
+    idx = sorted((p, i) for i, p in enumerate(ps) if p == p)
+    m, prev = len(idx), 1.0
+    for rank in range(m - 1, -1, -1):
+        p, i = idx[rank]
+        prev = min(prev, p * m / (rank + 1))
+        q[i] = prev
+    return q
+
+
+
 def main():
     global STAT
+    from math import erfc, sqrt
     a = parse_args()
     STAT = a.statistic
+    S = max(1, a.strata)
     os.makedirs(OUT, exist_ok=True)
     sizes = chromsizes(a.pairs)
     anchors = read_anchors(a.klass)
     if not anchors:
         sys.exit("no copies in class %s" % a.klass)
-    introns = read_gencode_introns()
+    introns = read_gencode_introns(a.gencode)
+    spans = read_gene_spans(a.gencode) if a.null_space == "intergenic" else None
+    if a.null_space == "intergenic" and a.klass != "intergenic":
+        print("WARNING: --null-space intergenic with --class %s shifts %s copies "
+              "into intergenic space; the null is then class-MISmatched" % (a.klass, a.klass))
 
     subs = sorted({s for v in anchors.values() for s in v[3]})
     sidx = {s: i for i, s in enumerate(subs)}
     ns = len(subs)
-    print("class=%s  %d subfamilies  %d shifts" % (a.klass, ns, a.shifts), flush=True)
+    print("class=%s  %d subfamilies  %d shifts  null-space=%s  strata=%d%s"
+          % (a.klass, ns, a.shifts, a.null_space, S,
+             "  SCRAMBLED (calibration run)" if a.scramble else ""), flush=True)
 
-    obs = np.zeros((ns, 2, 3), np.int64)
-    null = np.zeros((a.shifts, ns, 2, 3), np.int64)
+    obs = np.zeros((ns, 2, S, 3), np.int64)
+    null = np.zeros((a.shifts, ns, 2, S, 3), np.int64)
+    ref = np.zeros((S, 3), np.int64)
+    ref_n = np.zeros(S, np.int64)                # windows per stratum (sense channel)
     ncopy = defaultdict(set)
     hk = defaultdict(lambda: [0, 0])
-    base = []                       # (n_contacts, n_distal) per protein-coding gene
+    pc_chrom, pc_st, pc_en, pc_sub, pc_plus, pc_t = [], [], [], [], [], []
+    n_dropped = n_kept = 0
+    roundtrip_checked = False
     rng = np.random.default_rng(a.seed)
 
     chroms = sorted(f[:-4] for f in os.listdir(a.arr) if f.endswith(".npz"))
@@ -338,44 +597,78 @@ def main():
             hk[g][0] = int(cnt[3:].sum())      # read '+'
             hk[g][1] = int(cnt[:3].sum())      # read '-'
 
-        # --- pre-mRNA baseline: introns of protein-coding genes, sense ---
-        for iv, plus in introns.get(c, []):
-            s = np.array([x[0] for x in iv], np.int64)
-            e = np.array([x[1] for x in iv], np.int64)
-            cnt = ch.counts(s, e)
-            same = 3 if plus else 0
-            # Sense transcript = strand1 opposite (library is inverted).
-            row = (0 if plus else 3) if STRAND1_INVERTED else same
-            # Stored as the full dclass triple, reduced at report time like
-            # everything else, so --statistic re-selects the baseline too. A
-            # baseline reduced on a different statistic than the observations
-            # would be a silent unit mismatch.
-            # cnt is (6, n_introns): sum over this gene's introns, keep the
-            # dclass axis. One row per gene, so the decile stratification below
-            # still has per-source abundance to cut on.
-            tri3 = cnt[row:row + 3].sum(1).astype(np.int64)
-            if tri3.sum():
-                base.append(tri3)
+        # --- pre-mRNA reference: intron WINDOWS (per-source), sense channel ---
+        ws, we, wpl = premrna_windows(introns.get(c, []), a.ref_window)
+        if ws.size:
+            cnt = ch.counts(ws, we)
+            # Sense transcript = strand1 opposite (library inverted).
+            row = np.where(wpl, 0, 3) if STRAND1_INVERTED else np.where(wpl, 3, 0)
+            ix = np.arange(ws.size)
+            t = np.stack([cnt[row + d, ix] for d in range(3)], axis=1).astype(np.int64)
+            k = stratum(t.sum(1), S)
+            for d in range(3):
+                ref[:, d] += np.bincount(k, weights=t[:, d], minlength=S).astype(np.int64)
+            ref_n += np.bincount(k, minlength=S)
 
         st, en, plus, sub = anchors[c]
         st = np.array(st, np.int64); en = np.array(en, np.int64)
         plus = np.array(plus, bool)
         grp = np.array([sidx[s] for s in sub], np.int64)
+        ln = en - st
+
+        space = None
+        if a.null_space == "intergenic":
+            space = FlatSpace(*intergenic_segments(spans.get(c, np.empty((0, 2))), L))
+            ok = space.inside(st)
+            n_dropped += int((~ok).sum())
+            # A copy the null cannot place must not count toward the observed
+            # total either -- same rule as enrich_permutation.py.
+            st, en, plus, grp, ln = st[ok], en[ok], plus[ok], grp[ok], ln[ok]
+            sub = [s_ for s_, k_ in zip(sub, ok) if k_]
+            fst = space.to_flat(st) if st.size else st
+            if st.size and not roundtrip_checked:
+                rt = space.to_genomic(fst)
+                print("  flat round-trip on %s: %s" % (
+                    c, "PASS" if np.array_equal(rt, st) else "FAIL"), flush=True)
+                if not np.array_equal(rt, st):
+                    sys.exit("flat<->genomic round-trip failed")
+                roundtrip_checked = True
+        n_kept += st.size
+
+        def draw():
+            """One rigid relocation of this chromosome's anchors."""
+            if a.null_space == "genome":
+                off = rng.integers(0, L)
+                s2 = (st - 1 + off) % L + 1
+            else:
+                if space.total == 0 or st.size == 0:
+                    return st, en
+                off = rng.integers(0, space.total)
+                s2 = space.to_genomic((fst + off) % space.total)
+            return s2, np.minimum(s2 + ln, L)      # clip the few that run off the end
+
+        if a.scramble:
+            st, en = draw()
+
         for s_, i_ in zip(sub, range(len(sub))):
             ncopy[s_].add((c, int(st[i_])))
 
-        obs += tally(ch.counts(st, en), plus, grp, ns)
+        o, per = tally_strat(ch.counts(st, en), plus, grp, ns, S)
+        obs += o
+        pc_chrom += [c] * st.size
+        pc_st.append(st); pc_en.append(en); pc_sub.append(grp); pc_plus.append(plus)
+        pc_t.append(per.astype(np.int32))
 
-        ln = en - st
         for k in range(a.shifts):
-            off = rng.integers(0, L)
-            ns_ = (st - 1 + off) % L + 1
-            ne_ = ns_ + ln
-            wrap = ne_ > L
-            ne_ = np.where(wrap, L, ne_)          # clip the few that wrap
-            null[k] += tally(ch.counts(ns_, ne_), plus, grp, ns)
+            s2, e2 = draw()
+            null[k] += tally_strat(ch.counts(s2, e2), plus, grp, ns, S)[0]
         del ch
         print("  %s done" % c, flush=True)
+
+    if a.null_space == "intergenic":
+        print("anchors: %d kept, %d dropped (start outside this GENCODE's intergenic "
+              "space -- a different release than the one that classed them?)"
+              % (n_kept, n_dropped))
 
     # --- strand assertion ---
     GSTR = dict(GAPDH="+", RPL13A="+", ACTB="-", EEF1A1="-")
@@ -394,86 +687,76 @@ def main():
           % (len(covered), len(GSTR)))
 
     LBL = ("antisense", "sense") if STRAND1_INVERTED else ("sense", "antisense")
+    space_tag = {"intergenic": "ig", "genome": "gw"}[a.null_space]
+    stem = "%s%s_%s%s%s" % (a.klass, "_mapq%d" % a.min_mapq if a.min_mapq else "",
+                            space_tag, "_scramble" if a.scramble else "", a.tag)
 
-    # The shifts are the whole cost of this script (~1 h at --shifts 1000) and
-    # they do not depend on the statistic. Dump the raw dclass tallies so any
-    # other reduction is a seconds-long re-read rather than a rerun. Written
-    # per class, not per statistic -- one file serves all three.
-    tally_path = os.path.join(OUT, "tallies_%s%s%s.npz" % (
-        a.klass, "_mapq%d" % a.min_mapq if a.min_mapq else "", a.tag))
+    # Tallies are statistic-independent (strata are cut on all-dclass counts),
+    # so any other reduction is a seconds-long re-read rather than a rerun.
+    tally_path = os.path.join(OUT, "tallies_%s.npz" % stem)
     np.savez_compressed(
-        tally_path, obs=obs, null=null, base=np.array(base, np.int64),
+        tally_path, obs=obs, null=null, ref=ref, ref_n=ref_n,
         subs=np.array(subs), labels=np.array(LBL),
         ncopy=np.array([len(ncopy[s]) for s in subs]),
-        shifts=a.shifts, seed=a.seed)
-    print("wrote %s (obs/null dclass tallies, statistic-independent)"
-          % tally_path, flush=True)
-
-    # --- pre-mRNA baseline by abundance decile ---
-    base = np.array(base, np.int64)
-    bnum, bden = reduce_stat(base)
-    # Deciles are cut on the statistic's OWN denominator, not on total
-    # contacts: for --statistic cisdistal the trans contacts are not part of
-    # the measurement, so a gene with a million trans and ten cis contacts
-    # belongs in a low decile, not the top one.
-    base, bnum, bden = base[bden > 0], bnum[bden > 0], bden[bden > 0]
-    q = np.quantile(bden, np.linspace(0, 1, 11))
-    dec = []
-    for i in range(10):
-        m = (bden >= q[i]) & (bden <= q[i + 1])
-        if m.sum():
-            dec.append((q[i], q[i + 1], bnum[m].sum() / bden[m].sum(), int(m.sum())))
-
-    def ref_for(n):
-        for lo, hi, f, _ in dec:
-            if lo <= n <= hi:
-                return f
-        return dec[-1][2]
+        shifts=a.shifts, seed=a.seed, strata=S, null_space=a.null_space,
+        ref_window=a.ref_window)
+    pc_path = os.path.join(OUT, "percopy_%s.npz" % stem)
+    np.savez_compressed(
+        pc_path, chrom=np.array(pc_chrom),
+        start=np.concatenate(pc_st) if pc_st else np.empty(0, np.int64),
+        end=np.concatenate(pc_en) if pc_en else np.empty(0, np.int64),
+        sub=np.concatenate(pc_sub) if pc_sub else np.empty(0, np.int64),
+        plus=np.concatenate(pc_plus) if pc_plus else np.empty(0, bool),
+        triples=np.concatenate(pc_t) if pc_t else np.empty((0, 2, 3), np.int32),
+        subs=np.array(subs), labels=np.array(LBL))
+    print("wrote %s (stratified obs/null/ref tallies)\nwrote %s (per-copy observed "
+          "[channel x dclass] triples)" % (tally_path, pc_path), flush=True)
 
     rows = []
     for s, i in sidx.items():
         fam, name = s.split("|")
         for oi in (0, 1):
-            o = obs[i, oi]
+            o = obs[i, oi]                               # (S, 3)
             onum, oden = reduce_stat(o)
-            n = int(oden)
+            n = int(oden.sum())
             if n < a.min_contacts:
                 continue
-            f = onum / n
-            nl = null[:, i, oi, :]
-            nnum, nden = reduce_stat(nl)
-            ok = nden > 0
-            nf = nnum[ok] / nden[ok]
+            r = standardise(o, null[:, i, oi], ref)
+            if "null_k" not in r:
+                continue
+            nf = r["null_k"]
+            f = r["frac_matched"]
             mu, sd = float(nf.mean()), float(nf.std(ddof=1))
             z = (f - mu) / sd if sd > 0 else float("nan")
-            pe = (1 + int((nf >= f).sum())) / (len(nf) + 1)
-            rows.append(dict(subfamily=name, family=fam, orientation=LBL[oi],
-                             n_copies=len(ncopy[s]), n_contacts=n,
-                             n_all=int(o.sum()), statistic=STAT,
-                             stat_frac=f, null_mean=mu, null_sd=sd, z=z,
-                             p_emp=pe, premrna_ref=ref_for(n)))
-    from math import erfc, sqrt
-    for r in rows:
-        r["p_z"] = 0.5 * erfc(r["z"] / sqrt(2)) if r["z"] == r["z"] else float("nan")
-    ps = sorted((r["p_z"], i) for i, r in enumerate(rows) if r["p_z"] == r["p_z"])
-    m = len(ps)
-    prev = 1.0
-    for rank in range(m - 1, -1, -1):
-        p, i = ps[rank]
-        prev = min(prev, p * m / (rank + 1))
-        rows[i]["q"] = prev
+            rows.append(dict(
+                subfamily=name, family=fam, orientation=LBL[oi],
+                n_copies=len(ncopy[s]), n_contacts=n, n_all=int(o.sum()),
+                contacts_per_copy=n / max(len(ncopy[s]), 1), statistic=STAT,
+                stat_frac=r["frac_all"], stat_frac_matched=f,
+                null_mean_raw=r["null_raw"], null_mean=mu, null_sd=sd, z=z,
+                p_emp=(1 + int((nf >= f).sum())) / (len(nf) + 1),
+                p_emp_lo=(1 + int((nf <= f).sum())) / (len(nf) + 1),
+                p_z=0.5 * erfc(z / sqrt(2)) if z == z else float("nan"),
+                p_z_lo=0.5 * erfc(-z / sqrt(2)) if z == z else float("nan"),
+                premrna_ref=r["ref"], w_unmatched=r["w_unmatched"],
+                null_fallback=r["fallback"],
+                w_unmatched_ref=r["w_unmatched_ref"]))
+    for key, qk in (("p_z", "q"), ("p_z_lo", "q_lo")):
+        for r, qq in zip(rows, bh_q([r[key] for r in rows])):
+            r[qk] = qq
 
     rows.sort(key=lambda r: -r["z"] if r["z"] == r["z"] else 1e9)
     cols = ["subfamily", "family", "orientation", "n_copies", "n_contacts",
-            "n_all", "statistic", "stat_frac", "null_mean", "null_sd", "z",
-            "p_emp", "p_z", "q", "premrna_ref"]
+            "n_all", "contacts_per_copy", "statistic", "stat_frac",
+            "stat_frac_matched", "null_mean_raw", "null_mean", "null_sd", "z",
+            "p_emp", "p_z", "q", "p_emp_lo", "p_z_lo", "q_lo", "premrna_ref",
+            "w_unmatched", "null_fallback", "w_unmatched_ref"]
     # n_contacts is the STATISTIC's denominator, n_all every contact on the
     # copies; they differ for --statistic cisdistal, where trans is excluded.
-    suffix = a.klass if STAT == "distal" else "%s_%s" % (a.klass, STAT)
-    if a.min_mapq:
-        suffix += "_mapq%d" % a.min_mapq
-    suffix += a.tag
-    path = os.path.join(OUT, "trans_test_%s.tsv" % suffix)
+    # null_mean_raw is the unstratified ratio of sums (the first version's
+    # null_mean when --null-space genome). z / q test UPWARD departure
+    # (distal-enriched); q_lo tests the "more local than expected" direction.
+    path = os.path.join(OUT, "trans_test_%s_%s.tsv" % (stem, STAT))
     with open(path, "w") as fh:
         fh.write("\t".join(cols) + "\n")
         for r in rows:
@@ -481,19 +764,48 @@ def main():
                 ("%.6g" % r[c]) if isinstance(r[c], float) else str(r.get(c, ""))
                 for c in cols) + "\n")
 
-    print("\npre-mRNA baseline, %s fraction by decile of the statistic's own\n  denominator:" % STAT)
-    for lo, hi, f, k in dec:
-        print("  n in [%8d,%8d]  %s=%.3f  (%d genes)" % (lo, hi, STAT, f, k))
+    rnum, rden = reduce_stat(ref)
+    print("\npre-mRNA reference by per-window abundance stratum (%d bp windows, "
+          "sense channel), %s fraction:" % (a.ref_window, STAT))
+    for k in range(S):
+        if ref_n[k]:
+            lo = 0 if k == 0 else 2 ** (k - 1)
+            hi = "inf" if k == S - 1 else ("0" if k == 0 else str(2 ** k - 1))
+            print("  contacts [%6d, %5s]  %9d windows  %s=%s"
+                  % (lo, hi, ref_n[k], STAT,
+                     "%.3f" % (rnum[k] / rden[k]) if rden[k] else "n/a"))
     print("\nwrote %s  (%d rows)" % (path, len(rows)))
-    print("\ntop by z (%s more than position predicts):" % STAT)
-    print("  %-10s %-10s %-5s %8s %9s %8s %8s %9s %9s"
-          % ("subfam", "orient", "fam", "copies", "contacts", STAT[:8],
-             "null_mu", "z", "q"))
+
+    def med(v):
+        v = [x for x in v if x == x]
+        return float(np.median(v)) if v else float("nan")
+    print("\nfamily medians:   (obs - matched null)   (obs - matched pre-mRNA)   "
+          "unmatched weight")
+    for fam in ("SVA", "Alu", "L1"):
+        for o_ in ("antisense", "sense"):
+            g = [r for r in rows if r["family"] == fam and r["orientation"] == o_]
+            if g:
+                print("  %-4s %-9s n=%3d   %+8.3f   %+8.3f   %.3f" % (
+                    fam, o_, len(g),
+                    med([r["stat_frac_matched"] - r["null_mean"] for r in g]),
+                    med([r["stat_frac"] - r["premrna_ref"] for r in g]),
+                    med([r["w_unmatched"] for r in g])))
+    nup = sum(1 for r in rows if r.get("q", 1) < 0.05)
+    nlo = sum(1 for r in rows if r.get("q_lo", 1) < 0.05)
+    print("\nq < 0.05: %d distal-enriched, %d more-local-than-null (of %d)"
+          % (nup, nlo, len(rows)))
+    if a.scramble and (nup or nlo):
+        print("  !! --scramble should give ZERO in both directions -- the null is "
+              "miscalibrated; do not interpret the real run")
+    print("\ntop by z (%s more than abundance-matched position predicts):" % STAT)
+    print("  %-10s %-10s %-5s %8s %9s %6s %8s %8s %8s %9s %9s"
+          % ("subfam", "orient", "fam", "copies", "contacts", "c/copy",
+             STAT[:8], "null_mu", "premrna", "z", "q"))
     for r in rows[:15]:
-        print("  %-10s %-10s %-5s %8d %9d %8.3f %8.3f %9.2f %9.2g"
+        print("  %-10s %-10s %-5s %8d %9d %6.1f %8.3f %8.3f %8.3f %9.2f %9.2g"
               % (r["subfamily"], r["orientation"], r["family"], r["n_copies"],
-                 r["n_contacts"], r["stat_frac"], r["null_mean"], r["z"],
-                 r.get("q", float("nan"))))
+                 r["n_contacts"], r["contacts_per_copy"], r["stat_frac_matched"],
+                 r["null_mean"], r["premrna_ref"], r["z"], r.get("q", float("nan"))))
 
 
 if __name__ == "__main__":

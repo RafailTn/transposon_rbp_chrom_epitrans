@@ -58,7 +58,7 @@ high-coverage bins. That is what the shift null is for.
 
 **The null is a rigid toroidal shift** of the TE anchors, one offset per (chromosome,
 replicate), preserving the spacing between copies. Deliberately the same construction as
-`EligibleSpace.shift` in `src/enrich_permutation.py`. It inherits the same known
+`Eligible.shift` in `src/enrich_permutation.py`. It inherits the same known
 conservative bias discussed there. If you change the reasoning in one, revisit the other.
 
 **ICE masking is a per-subfamily confound, not a nuisance.** ICE gives NaN weights to

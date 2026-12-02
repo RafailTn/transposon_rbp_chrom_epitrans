@@ -61,7 +61,54 @@ Contacts are placed in flat intron coordinates ONCE per gene, so a shift is two
 searchsorted calls on that gene's own array; recomputing genomic overlaps per
 shift would be hopeless.
 
+DEPTH STRATA (--strata, default 14). Both references above are ratios of sums:
+the control rate p_i pools every TE-free host-opposite base of the gene, and the
+shift null pools the whole shifted footprint. A well-transcribed antisense
+element anywhere in the gene's introns therefore dominates the reference, while
+TE copies are individually low-depth -- and distal fraction rises steeply with a
+source's own depth (trans_test.py: 0.195 -> 0.817 across expression deciles).
+That is the structure that made the first trans_test.py null call every TE
+category "more local". So, as there, every copy is put in a stratum by its own
+host-opposite contact count (all dclasses; log2 bins 0, 1, 2-3, 4-7, ...), and
+two depth-matched references are added:
+
+3. z_shift_std -- reference 2, stratified. Same offsets as reference 2 (so its
+   draws, and z_shift, are unchanged); each shifted copy is stratified by its
+   own shifted count.
+4. z_free_std -- the depth-matched counterpart of reference 1. The gene's copies
+   are laid out in the gene's own TE-FREE intron bases (every indexed copy
+   masked, as for p_i; same lengths, same order, copies that sit in one masked
+   gap placed end to end) and shifted rigidly there, one offset per gene per
+   shift from a separate RNG stream. free_raw_mean is the same draw without
+   strata, so the effect of stratifying is visible on its own.
+
+Reference pseudo-copies are always drawn inside the copy's own gene. The
+standardisation cell is (host-expression bin x per-copy depth stratum): the
+gene's bin is the log2 density of its TE-free host-opposite contacts per kb
+(GENE_BINS one-unit bins), so a cell pools copies across genes of similar
+expression, never across very different hosts. Per shift, the reference
+fraction in each cell is weighted by the category's observed
+statistic-denominator in that cell (direct standardisation, tt.standardise).
+Standardising per gene was tried first and failed --scramble: most (gene,
+shift, stratum) cells were empty (median fallback 0.58), the pooled fallback
+flattened the shift-to-shift spread, and z inflated in both directions.
+Cells the reference never reaches are left out of both sides (w_unmatched_*);
+a shift with nothing in a reached cell takes the pooled fraction (fallback_*).
+q_*_lo are the lower-tail (more local) q-values.
+
+--strata 0 writes the original table (within_intron_<stat>[_mapqN]<tag>.tsv,
+legacy columns only, identical draws). Otherwise the output is
+within_intron_<stat>[_mapqN]_strat[_scramble]<tag>.tsv, which carries the legacy
+columns too.
+
+--scramble is the calibration: each gene's observed footprint is relocated once
+(intron space for the shift references, TE-free space for the TE-free one,
+from a third RNG stream) before it is counted, so observed and reference are
+draws from the same distribution. Neither z_shift_std nor z_free_std may then
+give q < 0.05 in either direction; run it after any change to either reference.
+
 Usage: within_intron_test.py [--shifts N] [--statistic S] [--min-mapq N]
+                             [--strata S] [--scramble] [--gencode GTF] [--tag T]
 """
 import argparse
 import os
@@ -72,9 +119,10 @@ from math import erfc, sqrt
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import trans_test as tt                                            # noqa: E402
 from trans_test import (ARR, CLS, GENCODE, HOUSEKEEPING, KEY, OUT,  # noqa: E402
                         STRAND1_INVERTED, merge, read_gencode_introns,
-                        reduce_stat)
+                        reduce_stat, stratum)
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -82,6 +130,7 @@ PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # mRNA containing the element, ambiguous has no single host to control for, and
 # no_annotation was deliberately excluded upstream rather than folded in.
 KEEP_CLASSES = ("intronic_sense", "intronic_anti")
+GENE_BINS = 16          # host-expression bins for the standardised references
 
 
 def parse_args():
@@ -101,12 +150,27 @@ def parse_args():
                         "p_i from a handful of reads is noise, and it enters "
                         "the expectation directly.")
     p.add_argument("--arr", default=ARR)
+    p.add_argument("--gencode", default=GENCODE,
+                   help="GENCODE GTF (default: the release the copy classes were "
+                        "built from). The committed within_intron_*.tsv used "
+                        "gencode.v47.primary_assembly; pass it to reproduce them.")
     p.add_argument("--tag", default="")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--strata", type=int, default=14,
+                   help="per-copy depth strata for the standardised references "
+                        "(0 contacts, then log2 bins; last open-ended). 0 or 1 "
+                        "writes the original unstratified table only")
+    p.add_argument("--scramble", action="store_true",
+                   help="calibration: relocate each gene's observed footprint "
+                        "once by a random offset -- in intron space for the "
+                        "shift references, in TE-free space for the TE-free "
+                        "one -- before counting it. Neither standardised "
+                        "reference should then give q < 0.05 in either "
+                        "direction (z_gene is not calibrated by this)")
     return p.parse_args()
 
 
-def read_gene_introns_with_span():
+def read_gene_introns_with_span(gencode=GENCODE):
     """gid -> (chrom, gene_start, gene_end, plus, [merged intron intervals]).
 
     read_gencode_introns() drops gene identity (it returns per-chromosome
@@ -115,7 +179,7 @@ def read_gene_introns_with_span():
     """
     import gzip
     span, ex = {}, defaultdict(list)
-    with gzip.open(GENCODE, "rt") as fh:
+    with gzip.open(gencode, "rt") as fh:
         for line in fh:
             if line[0] == "#":
                 continue
@@ -271,12 +335,80 @@ class FlatGene:
         return c
 
 
+def per_copy(cnt, inv, nc):
+    """Segment counts -> copy counts. cnt is (3, nseg) or (3, K, nseg); a copy
+    straddling an exon has several flat segments, which must be summed before
+    the copy is stratified. inv maps segment -> copy (0..nc-1)."""
+    if nc == inv.size:                       # one segment per copy, in order
+        return cnt.astype(np.int64)
+    if cnt.ndim == 2:
+        return np.stack([np.bincount(inv, weights=cnt[d], minlength=nc)
+                         for d in range(3)]).astype(np.int64)
+    K = cnt.shape[1]
+    idx = (np.arange(K)[:, None] * nc + inv[None, :]).ravel()
+    return np.stack([np.bincount(idx, weights=cnt[d].ravel(), minlength=K * nc)
+                     .reshape(K, nc) for d in range(3)]).astype(np.int64)
+
+
+def strat_tally(pc, S, off=0, ncell=None):
+    """Per-copy counts (3, nc) or (3, K, nc) -> (ncell, 3) or (K, ncell, 3)
+    tallies, each copy in cell off + (stratum of its own all-dclass count)."""
+    ncell = S if ncell is None else ncell
+    st = off + stratum(pc.sum(0), S)
+    if pc.ndim == 2:
+        return np.stack([np.bincount(st, weights=pc[d], minlength=ncell)
+                         for d in range(3)], axis=-1).astype(np.int64)
+    K = pc.shape[1]
+    idx = (np.arange(K)[:, None] * ncell + st).ravel()
+    return np.stack([np.bincount(idx, weights=pc[d].ravel(), minlength=K * ncell)
+                     .reshape(K, ncell) for d in range(3)], axis=-1).astype(np.int64)
+
+
+def gene_bin(ctl_total, Lf):
+    """Host-expression bin of a gene: log2 of its TE-free host-opposite contacts
+    per kb, in GENE_BINS one-unit bins (<1/128 per kb ... >=128 per kb)."""
+    dens = ctl_total * 1000.0 / max(Lf, 1)
+    if dens <= 0:
+        return 0
+    return int(min(max(np.floor(np.log2(dens)) + GENE_BINS // 2, 0), GENE_BINS - 1))
+
+
+def free_layout(fs, ln, cs, ce, foff):
+    """Start of each copy segment in the gene's concatenated TE-FREE space.
+
+    A masked copy has no TE-free coordinate of its own; it takes the free
+    coordinate where its masked gap sits (the end of the preceding free
+    segment). Segments sharing a gap are then placed end to end in their
+    genomic order, so one copy split by an insertion does not collapse onto
+    itself and get counted twice.
+    """
+    j = np.searchsorted(cs, fs, side="right") - 1
+    jj = np.clip(j, 0, cs.size - 1)
+    g = np.where(j < 0, 0, foff[jj] + np.clip(fs - cs[jj], 0, ce[jj] - cs[jj]))
+    o = np.argsort(fs, kind="stable")
+    gs, ls = g[o], ln[o]
+    cl = np.concatenate([[0], np.cumsum(ls)[:-1]])
+    newrun = np.concatenate([[True], gs[1:] != gs[:-1]])
+    runstart = np.maximum.accumulate(np.where(newrun, np.arange(gs.size), 0))
+    out = np.empty_like(g)
+    out[o] = gs + (cl - cl[runstart])
+    return out
+
+
 def main():
     a = parse_args()
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(a.seed)
+    S = a.strata if a.strata > 1 else 0
+    tt.STAT = a.statistic       # tt.standardise reduces with the module-level STAT
+    # Separate stream for the TE-free reference, so reference 2's draws (and the
+    # --strata 0 table) are exactly what they were before strata existed.
+    rng_free = np.random.default_rng([a.seed, 1])
+    rng_scr = np.random.default_rng([a.seed, 2])          # --scramble only
+    if a.scramble and not S:
+        sys.exit("--scramble calibrates the standardised references; needs --strata > 1")
 
-    genes = read_gene_introns_with_span()
+    genes = read_gene_introns_with_span(a.gencode)
     all_copies, te_copies = read_copies()
     print("%d protein-coding genes with introns" % len(genes), flush=True)
 
@@ -300,6 +432,15 @@ def main():
     ngene = defaultdict(set)
     ncopy = defaultdict(int)
     hk = defaultdict(lambda: [0, 0])
+    # Standardised references: tallies over cells = (host-expression bin x
+    # per-copy depth stratum), pooled across genes. obs_c is separate per
+    # reference only because --scramble relocates the observed side into each
+    # reference's own space.
+    NC = GENE_BINS * S
+    if S:
+        obs_c = {r: np.zeros((ns, 2, NC, 3), np.int64) for r in ("shift", "free")}
+        ref_c = {r: np.zeros((a.shifts, ns, 2, NC, 3), np.int64) for r in ("shift", "free")}
+        free_raw = np.zeros((a.shifts, ns, 2, 3), np.int64)
 
     chroms = sorted(f[:-4] for f in os.listdir(a.arr) if f.endswith(".npz"))
     for c in chroms:
@@ -370,6 +511,22 @@ def main():
                 continue
             p_i = cn / cd
 
+            if S:
+                # The gene's TE-free bases as their own flat space, holding
+                # exactly the control contacts p_i was computed from.
+                foff = np.concatenate([[0], np.cumsum(ce - cs)])
+                Lf = int(foff[-1])
+                fpk, dk = fp[ok], d_[sel][ok]
+                jf = np.searchsorted(cs, fpk, side="right") - 1
+                jjf = np.clip(jf, 0, cs.size - 1)
+                inside = (jf >= 0) & (fpk < ce[jjf])
+                fgf = FlatGene(foff[jjf[inside]] + fpk[inside] - cs[jjf[inside]],
+                               dk[inside], Lf)
+                if not (fgf.cum[:, -1] == ctl).all():
+                    sys.exit("TE-free space of %s holds %s contacts, control "
+                             "counted %s" % (gid, fgf.cum[:, -1], ctl))
+                goff = gene_bin(int(ctl.sum()), Lf) * S
+
             # All this gene's TE copies mapped to flat coords in one shot, then
             # grouped by (subfamily, derived orientation) via the src index.
             gfa, gfb, gsrc = segs_to_flat(tstart[i0:i1], tend[i0:i1],
@@ -388,7 +545,12 @@ def main():
                 si = sidx[sub]
                 sel_ = np.array(rowsn, np.int64)
                 fs, fe = gfa[sel_], gfb[sel_]
-                t = fg.count(fs, fe).astype(np.int64)
+                if a.scramble:
+                    tseg = fg.count_wrap_each(
+                        (fs + rng_scr.integers(0, L)) % L, fe - fs)
+                else:
+                    tseg = fg.count_each(fs, fe)
+                t = tseg.sum(1).astype(np.int64)
                 obs[si, oi] += t
                 tn, td = reduce_stat(t, a.statistic)
                 if td:
@@ -409,7 +571,35 @@ def main():
                 offs = rng.integers(0, L, size=a.shifts)
                 nsx = ((fs[None, :] + offs[:, None]) % L).ravel()
                 cw = fg.count_wrap_each(nsx, np.tile(ln, a.shifts))
-                null[:, si, oi] += cw.reshape(3, a.shifts, ln.size).sum(2).T
+                cw3 = cw.reshape(3, a.shifts, ln.size)
+                null[:, si, oi] += cw3.sum(2).T
+                if not S:
+                    continue
+
+                # Per-copy depth strata; cell = (this gene's expression bin, stratum).
+                _, inv = np.unique(gsrc[sel_], return_inverse=True)
+                nc = int(inv.max()) + 1
+                o_s = strat_tally(per_copy(tseg, inv, nc), S, goff, NC)
+                obs_c["shift"][si, oi] += o_s
+                ref_c["shift"][:, si, oi] += strat_tally(per_copy(cw3, inv, nc),
+                                                         S, goff, NC)
+                # TE-free reference: same lengths, laid out and shifted in the
+                # gene's own TE-free bases.
+                lnf = np.minimum(ln, Lf)
+                f0 = free_layout(fs, lnf, cs, ce, foff)
+                o_f = o_s
+                if a.scramble:
+                    o_f = strat_tally(per_copy(fgf.count_wrap_each(
+                        (f0 + rng_scr.integers(0, Lf)) % Lf, lnf), inv, nc),
+                        S, goff, NC)
+                offs2 = rng_free.integers(0, Lf, size=a.shifts)
+                nsx2 = ((f0[None, :] + offs2[:, None]) % Lf).ravel()
+                cw2 = fgf.count_wrap_each(nsx2, np.tile(lnf, a.shifts)
+                                          ).reshape(3, a.shifts, ln.size)
+                free_raw[:, si, oi] += cw2.sum(2).T
+                obs_c["free"][si, oi] += o_f
+                ref_c["free"][:, si, oi] += strat_tally(per_copy(cw2, inv, nc),
+                                                        S, goff, NC)
         print("  %s done" % c, flush=True)
 
     GSTR = dict(GAPDH="+", RPL13A="+", ACTB="-", EEF1A1="-")
@@ -448,6 +638,25 @@ def main():
                 n_contacts=int(od), te_frac=f,
                 ctl_exp_frac=(e / od) if od else float("nan"), z_gene=z_gene,
                 shift_mean=mu, shift_sd=sd, z_shift=z_shift))
+            if not S:
+                continue
+            r = rows[-1]
+            fn, fd = reduce_stat(free_raw[:, si, oi, :], a.statistic)
+            r["free_raw_mean"] = (float((fn[fd > 0] / fd[fd > 0]).mean())
+                                  if (fd > 0).any() else float("nan"))
+            for ref in ("shift", "free"):
+                res = tt.standardise(obs_c[ref][si, oi], null=ref_c[ref][:, si, oi])
+                nan = float("nan")
+                nk = res.get("null_k")
+                m_ = float(nk.mean()) if nk is not None else nan
+                s_ = float(nk.std(ddof=1)) if nk is not None else nan
+                fm = res.get("frac_matched", nan)
+                r["te_frac_m_" + ref] = fm
+                r[ref + "_std_mean"] = m_
+                r[ref + "_std_sd"] = s_
+                r["z_%s_std" % ref] = (fm - m_) / s_ if s_ > 0 else nan
+                r["w_unmatched_" + ref] = res.get("w_unmatched", nan)
+                r["fallback_" + ref] = res.get("fallback", nan)
 
     for key in ("z_gene", "z_shift"):
         pk = "p_" + key.split("_")[1]
@@ -461,11 +670,41 @@ def main():
             prev = min(prev, p * m / (rank + 1))
             rows[i]["q_" + key.split("_")[1]] = prev
 
+    def bh_into(pkey, qkey):
+        ps = sorted((r[pkey], i) for i, r in enumerate(rows) if r[pkey] == r[pkey])
+        m, prev = len(ps), 1.0
+        for rank in range(m - 1, -1, -1):
+            p, i = ps[rank]
+            prev = min(prev, p * m / (rank + 1))
+            rows[i][qkey] = prev
+
+    if S:
+        # Both tails for every reference: the open question is the NEGATIVE one.
+        for zk, stem in (("z_gene", "gene"), ("z_shift", "shift"),
+                         ("z_shift_std", "shift_std"), ("z_free_std", "free_std")):
+            for r in rows:
+                zz = r[zk]
+                ok_ = zz == zz
+                r["p_" + stem + "_up"] = 0.5 * erfc(zz / sqrt(2)) if ok_ else float("nan")
+                r["p_" + stem + "_lo"] = 0.5 * erfc(-zz / sqrt(2)) if ok_ else float("nan")
+            if stem in ("shift_std", "free_std"):
+                bh_into("p_" + stem + "_up", "q_" + stem)
+            bh_into("p_" + stem + "_lo", "q_" + stem + "_lo")
+
     rows.sort(key=lambda r: -r["z_gene"] if r["z_gene"] == r["z_gene"] else 1e9)
     cols = ["subfamily", "family", "orientation", "n_genes", "n_copies",
             "n_contacts", "te_frac", "ctl_exp_frac", "z_gene", "p_gene",
             "q_gene", "shift_mean", "shift_sd", "z_shift", "p_shift", "q_shift"]
-    suffix = a.statistic + ("_mapq%d" % a.min_mapq if a.min_mapq else "") + a.tag
+    if S:
+        cols += ["q_gene_lo", "q_shift_lo",
+                 "te_frac_m_shift", "shift_std_mean", "shift_std_sd", "z_shift_std",
+                 "q_shift_std", "q_shift_std_lo", "w_unmatched_shift", "fallback_shift",
+                 "free_raw_mean", "te_frac_m_free", "free_std_mean", "free_std_sd",
+                 "z_free_std", "q_free_std", "q_free_std_lo", "w_unmatched_free",
+                 "fallback_free"]
+    suffix = (a.statistic + ("_mapq%d" % a.min_mapq if a.min_mapq else "")
+              + ("_strat" if S else "") + ("_scramble" if a.scramble else "")
+              + a.tag)
     path = os.path.join(OUT, "within_intron_%s.tsv" % suffix)
     with open(path, "w") as fh:
         fh.write("\t".join(cols) + "\n")
@@ -483,6 +722,38 @@ def main():
               % (r["subfamily"], r["orientation"], r["family"], r["n_genes"],
                  r["n_copies"], r["n_contacts"], r["te_frac"], r["ctl_exp_frac"],
                  r["z_gene"], r["q_gene"], r["z_shift"]))
+
+    if not S:
+        return
+    print("\nfamily medians -- z and (TE - reference) for each reference "
+          "(gene / shift: unstratified; shift_std / free_std: per-copy depth "
+          "strata x host-expression bin):")
+    print("  %-4s %-10s %4s %8s %8s %10s %9s | %8s %8s %10s %9s"
+          % ("fam", "orient", "n", "z_gene", "z_shift", "z_shift_std", "z_free_std",
+             "d_gene", "d_shift", "d_shift_std", "d_free_std"))
+    for fam in ("Alu", "L1", "SVA"):
+        for o in ("sense", "antisense"):
+            g = [r for r in rows if r["family"] == fam and r["orientation"] == o]
+            if not g:
+                continue
+            md = lambda f: float(np.nanmedian([f(r) for r in g]))
+            print("  %-4s %-10s %4d %8.2f %8.2f %10.2f %9.2f | %+8.4f %+8.4f %+10.4f %+9.4f"
+                  % (fam, o, len(g), md(lambda r: r["z_gene"]), md(lambda r: r["z_shift"]),
+                     md(lambda r: r["z_shift_std"]), md(lambda r: r["z_free_std"]),
+                     md(lambda r: r["te_frac"] - r["ctl_exp_frac"]),
+                     md(lambda r: r["te_frac"] - r["shift_mean"]),
+                     md(lambda r: r["te_frac_m_shift"] - r["shift_std_mean"]),
+                     md(lambda r: r["te_frac_m_free"] - r["free_std_mean"])))
+    for stem in ("gene", "shift", "shift_std", "free_std"):
+        up = sum(1 for r in rows if r.get("q_" + stem, 1) < 0.05)
+        lo = sum(1 for r in rows if r.get("q_" + stem + "_lo", 1) < 0.05)
+        print("  %-10s q < 0.05: %3d more distal, %3d more local (of %d)"
+              % (stem, up, lo, len(rows)))
+    print("  max w_unmatched shift %.3g free %.3g; median fallback shift %.3g free %.3g"
+          % (float(np.nanmax([r["w_unmatched_shift"] for r in rows])),
+             float(np.nanmax([r["w_unmatched_free"] for r in rows])),
+             float(np.nanmedian([r["fallback_shift"] for r in rows])),
+             float(np.nanmedian([r["fallback_free"] for r in rows]))))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python
-"""Test which L1/Alu/SVA subfamilies carry more m6A than the nascent
-transcriptome average, per strand orientation.
+"""Test which L1/Alu/SVA subfamilies carry more m6A than the average TE copy,
+per strand orientation. (The background is all OTHER qualifying TE copies in the
+same orientation -- not the whole nascent transcriptome.)
 
 Input is te_copy_signal.tsv.gz from quantify_m6a.py. For each TE copy and each
 orientation we form a per-copy log2 IP/input ratio:
@@ -23,7 +24,16 @@ orientation*, BH-corrected across categories. Rank-based rather than a
 count-based model because bigWig values are CPM-scaled coverage, not raw counts,
 so Poisson/binomial dispersion assumptions do not hold.
 
+HOST CONTEXT (--keep). For an intronic copy one strand channel is host
+pre-mRNA (see make_hg19_key.py), so --keep restricts BOTH the tested category
+and its background to copies of the given host class(es), e.g. intergenic. The
+input floor is still computed over ALL copies, before the class filter, so a
+restricted run stays on the same scale as the all-copies run and the two can be
+compared directly (same rule as the size factor in src/chrrna/06). Outputs gain
+a _<classes> suffix; the all-copies tables are never overwritten.
+
 Usage: enrich_m6a.py [results_dir] [--min-input-frac F] [--min-copies N]
+                     [--keep CLASS[,CLASS]] [--classes TSV] [--key TSV]
 """
 import argparse
 import gzip
@@ -44,6 +54,13 @@ ap.add_argument("--min-input-frac", type=float, default=0.25,
                      "copies (default 0.25)")
 ap.add_argument("--min-copies", type=int, default=20,
                 help="minimum qualifying copies for a category to be tested")
+ap.add_argument("--keep", default=None,
+                help="comma-separated host classes to restrict to (from "
+                     "08_partition_copies.py), e.g. intergenic")
+ap.add_argument("--classes", default=os.path.join(
+    PROJ, "data", "mintseq", "te_copy_class_hg19.tsv"))
+ap.add_argument("--key", default=os.path.join(
+    PROJ, "data", "mintseq", "te_copy_key_hg19.tsv"))
 args = ap.parse_args()
 
 RES = args.results_dir
@@ -74,7 +91,7 @@ def main():
             sample, strand, v = line.rstrip("\n").split("\t")
             totals[(sample, strand)] = float(v)
 
-    subfam, strand_plus, length = [], [], []
+    subfam, strand_plus, length, coords = [], [], [], []
     raw = {c: [] for c in ("mint_r1_sense", "mint_r1_anti", "mint_r2_sense",
                            "mint_r2_anti", "tt_r1_sense", "tt_r1_anti",
                            "tt_r2_sense", "tt_r2_anti")}
@@ -85,6 +102,8 @@ def main():
             f = line.rstrip("\n").split("\t")
             subfam.append(f[ci["subfamily"]])
             strand_plus.append(f[ci["strand"]] == "+")
+            coords.append((f[ci["chrom"]], int(f[ci["start"]]) + 1, int(f[ci["end"]]),
+                           f[ci["strand"]]))
             length.append(int(f[ci["length"]]))
             for c in raw:
                 raw[c].append(float(f[ci[c]]))
@@ -95,6 +114,35 @@ def main():
     for c in raw:
         raw[c] = np.array(raw[c], np.float64)
     print("loaded %d TE copies" % len(subfam))
+
+    keep_cls = np.ones(len(subfam), bool)
+    tag = ""
+    if args.keep:
+        want = set(args.keep.split(","))
+        for path in (args.key, args.classes):
+            if not os.path.exists(path):
+                sys.exit("missing %s -- see make_hg19_key.py for how to build it" % path)
+        # The key was written row-for-row from te_copy_signal.tsv.gz; verify that
+        # rather than trusting it, since a stale key would silently misassign
+        # every class.
+        with open(args.key) as fh:
+            next(fh)
+            kcoord = [(f[3], int(f[4]), int(f[5]), f[6]) for f in
+                      (ln.rstrip("\n").split("\t") for ln in fh)]
+        if kcoord != coords:
+            sys.exit("%s does not match %s row-for-row -- rebuild it with "
+                     "make_hg19_key.py" % (args.key, SIGNAL))
+        with open(args.classes) as fh:
+            next(fh)
+            kcls = [ln.rstrip("\n").split("\t")[1] for ln in fh]
+        if len(kcls) != len(coords):
+            sys.exit("%s has %d rows, signal has %d" % (args.classes, len(kcls), len(coords)))
+        kcls = np.array(kcls)
+        keep_cls = np.isin(kcls, list(want))
+        tag = "_" + "+".join(sorted(want))
+        print("--keep %s: %d of %d copies" % (args.keep, keep_cls.sum(), len(kcls)))
+        for c in sorted(set(kcls)):
+            print("    %-15s %8d" % (c, (kcls == c).sum()))
 
     rows = []
     for orient in ("sense", "antisense"):
@@ -113,8 +161,9 @@ def main():
         covered = inp > 0
         if not covered.any():
             continue
+        # Floor from ALL copies, before any class filter, so scales match.
         floor = args.min_input_frac * np.median(inp[covered])
-        ok = inp >= floor
+        ok = (inp >= floor) & keep_cls
         eps = 0.5 * floor
         log2fc = np.log2((ip + eps) / (inp + eps))
 
@@ -134,7 +183,7 @@ def main():
             fam = "Alu" if name.startswith("Alu") else ("L1" if name.startswith("L1") else "SVA")
             rows.append({
                 "subfamily": name, "family": fam, "orientation": orient,
-                "n_copies": n, "n_copies_total": int((subfam == name).sum()),
+                "n_copies": n, "n_copies_total": int(((subfam == name) & keep_cls).sum()),
                 "median_log2fc": float(np.median(x)),
                 "bg_median_log2fc": bg_median,
                 "delta_vs_bg": float(np.median(x)) - bg_median,
@@ -156,7 +205,7 @@ def main():
     rows.sort(key=lambda r: -r["delta_vs_bg"])
 
     os.makedirs(RES, exist_ok=True)
-    out = os.path.join(RES, "te_m6a_enrichment.tsv")
+    out = os.path.join(RES, "te_m6a_enrichment%s.tsv" % tag)
     with open(out, "w") as fh:
         fh.write("\t".join(cols) + "\n")
         for r in rows:
@@ -165,7 +214,7 @@ def main():
                 for c in cols) + "\n")
 
     sig = [r for r in rows if r["q"] < 0.05 and r["delta_vs_bg"] > 0]
-    out_sig = os.path.join(RES, "te_m6a_enrichment_significant.tsv")
+    out_sig = os.path.join(RES, "te_m6a_enrichment%s_significant.tsv" % tag)
     with open(out_sig, "w") as fh:
         fh.write("\t".join(cols) + "\n")
         for r in sig:

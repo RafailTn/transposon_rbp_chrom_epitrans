@@ -63,9 +63,24 @@ acrocentric short arms that GRCh38 does not assemble. The nucleolar axis here is
 - Copy-weighting asks "what is the mean environment of a randomly chosen copy?" — the actual
   question, and the point estimate reported.
 
-So the clustering problem is about the **error bar**, not the estimate. Every SE is
-cluster-robust with the bin as cluster; `n_eff` (Kish) is ~74 k for Alu against 1.13 M
-copies. Quote `n_eff`.
+So the clustering problem is about the **error bar**, not the estimate. Copies in one bin
+share a value, so the bin is the smallest possible cluster; `n_eff` (Kish) is ~72 k for Alu
+against 1.10 M usable copies.
+
+**But bins are not independent either.** TSA-seq, GC and replication timing are all
+autocorrelated over megabase-scale compartments. So the SE is now cluster-robust over
+**2 Mb genomic blocks** (`--block-mb 2`, the default; 1,478 blocks), with the G/(G−1)
+small-sample correction. The bin-clustered SE is still written, as `*_resid_se_bin`, so
+the gap stays visible:
+
+| | block SE / bin SE |
+|---|---|
+| family rows (Alu, L1) | 5.7–7.3× |
+| family row (SVA, 4,524 bins) | 1.9–2.1× |
+| subfamily rows, median (IQR) | 1.45–1.65× (1.2–2.2×) |
+
+Every SE quoted in this README before 2026-12-02 was bin-clustered, so family-level
+precision was overstated about sevenfold. The SEs below are block SEs.
 
 ## Result 1: the raw ranking is 1980s compositional genomics
 
@@ -128,10 +143,10 @@ Residual within-stratum GC imbalance at 10 deciles confirms the diagnosis: copy-
 minus bin-mean GC is ≤0.0008 in deciles 0–8 but −0.006 to −0.009 in decile 9, the wide one.
 
 **What this does not control.** GC is a proxy. Gene density, replication timing, CpG-island
-density and chromosome identity all co-vary with it and are *not* held fixed — the L1M3a /
-chr19 case below is the proof, a subfamily at below-average GC whose extreme residual is
-pure chromosome identity. The strata count was never the real limitation; the choice of a
-single scalar covariate is.
+density and chromosome identity all co-vary with it and are *not* held fixed — the L1M3a
+case below is the proof, a subfamily at below-average GC with an extreme residual that no
+covariate here removes, not even chromosome. The strata count was never the real
+limitation; the choice of a single scalar covariate is.
 
 ## Replication timing as the covariate: weaker alone, better jointly
 
@@ -171,7 +186,8 @@ Requiring finite RT above `--min-s-total` costs 2,506 bins, leaving 139,980 (90.
 | SVA lamina | −0.150 | −0.175 | **−0.086** |
 
 **More than half of what the GC-only analysis called "residual" was compartment structure GC
-could not see.** All SEs are ≤0.011, so these shifts are far outside the error bars. The
+could not see.** Family block SEs are ≤ 0.022, so shifts of 0.05–0.10 are still outside the
+error bars. The
 GC-only numbers in the sections above are superseded by the `both` column; they are kept
 because the size of the gap is the point.
 
@@ -181,28 +197,55 @@ timing — unsurprising, since L1 density and late replication are close to the 
 
 ## Result 2: after full control, all three families are mildly lamina-*depleted*
 
-Conditioned on GC × RT jointly (the `both` default), with cluster-robust SE:
+Conditioned on GC × RT jointly (the `both` default), with 2 Mb block SE:
 
 | family | speckle | lamina | nucleolus (MKI67IP) |
 |---|---|---|---|
-| Alu | +0.049 ± 0.001 | **−0.085 ± 0.002** | +0.034 ± 0.001 |
-| L1 | +0.038 ± 0.001 | **−0.102 ± 0.002** | +0.042 ± 0.001 |
-| SVA | +0.023 ± 0.005 | **−0.086 ± 0.011** | +0.030 ± 0.006 |
+| Alu | +0.049 ± 0.008 | **−0.085 ± 0.017** | +0.034 ± 0.010 |
+| L1 | +0.038 ± 0.005 | **−0.102 ± 0.015** | +0.042 ± 0.010 |
+| SVA | +0.023 ± 0.010 | **−0.086 ± 0.022** | +0.030 ± 0.013 |
 
 **The naive picture inverts for L1.** "L1 lives at the nuclear lamina" is not a nuclear
 finding: at matched composition and replication timing, L1-containing neighbourhoods are
-*less* lamina-proximal than average (−0.102, ~50 SE). All three families sit slightly
-speckle-ward and nucleolus-ward of matched sequence.
+*less* lamina-proximal than average (−0.102, ~7 block SE; it read as ~50 SE with bin
+clustering). All three families sit slightly speckle-ward and nucleolus-ward of matched
+sequence; the speckle and nucleolus offsets are 2–8 SE.
+
+**The lamina offset is specific to these TEs, not a property of repeat-dense bins.** A shared
+offset across three families could have been a bin-level effect: repeat density or
+mappability lowering the log2 ratio wherever repeats sit. Other repeat classes from the same
+full rmsk table, scored the same way, are not lamina-depleted:
+
+| control (joint GC × RT, block SE) | copies | lamina |
+|---|---|---|
+| DNA transposons | 472,692 | +0.021 ± 0.013 |
+| LTR | 693,045 | +0.022 ± 0.015 |
+| LINE/L2 | 456,105 | +0.046 ± 0.013 |
+| SINE/MIR | 580,526 | +0.058 ± 0.014 |
+
+Individual control families scatter both ways (ERVK −0.214 ± 0.037, PiggyBac −0.097,
+Gypsy +0.141), so "repeat" as such does not predict the sign. L1, Alu and SVA all sit 0.1–0.15
+below the large control classes.
+
+**It also survives chromosome stratification.** With `--by-chrom` (expectation = the GC × RT
+cell mean *within the bin's chromosome*) the family lamina residuals are −0.089 / −0.131 /
+−0.104 (Alu / L1 / SVA, ±0.013–0.018), against −0.021 for both DNA and LTR. With coarser cells,
+so that more chromosome × cell combinations are estimable, they are −0.058 / −0.095 / −0.074
+(`--joint-strata 8`, 98% of bins) and −0.052 / −0.080 / −0.068 (`--joint-strata 5`), with DNA
+and LTR at +0.006 to +0.023.
 
 **And the three families have become nearly indistinguishable.** Under GC only the lamina
 residuals were −0.182 / −0.124 / −0.150 (Alu/L1/SVA); jointly they are −0.085 / −0.102 /
-−0.086. The remaining spread is comparable to the SEs. So essentially all of the apparent
-family difference in nuclear position is composition plus replication timing, and what is
-left is a small, *shared* offset rather than a family-specific one.
+−0.086. The remaining spread (0.017) is smaller than any one family's block SE
+(0.015–0.022). So essentially all of the apparent family difference in nuclear position is
+composition plus replication timing, and what is left is a small, *shared* offset rather
+than a family-specific one — shared by L1, Alu and SVA, but not by the other repeat classes
+(see the controls above).
 
 Effect sizes are 0.02–0.10 log2 units against a covariate-driven range of ~1.9, i.e.
 **compartment structure explains one to two orders of magnitude more than family identity
-does.** The SEs are tiny only because n is enormous; significance here is not importance.
+does.** Even with block SEs the family offsets are 2–8 SE from zero, because n is enormous;
+significance here is not importance.
 
 SVA tracks Alu rather than L1 — consistent with its Alu-derived, GC-rich composition rather
 than with its being a young hominid-specific element.
@@ -228,16 +271,19 @@ across three axes. Within the series the values are non-monotone (L1PA4 −0.004
 **Under joint GC × RT control the pattern disappears altogether.** The positive tail of the
 lamina ranking collapses: the maximum subfamily lamina residual falls from **+0.202** (GC) to
 **+0.030** (joint), and the young L1s that headed the GC-only list land on their control —
-L1PBb +0.030 ± 0.077, L1PA8A +0.028 ± 0.019, L1PA7 +0.013 ± 0.007, L1PA5 +0.001 ± 0.007.
-**No subfamily is lamina-enriched once composition and replication timing are held fixed.**
-The subfamily spread also narrows (sd 0.114 → 0.088). Do not report a young-L1-at-the-lamina
-result.
+L1PBb +0.030 ± 0.085, L1PA8A +0.028 ± 0.027, L1PA7 +0.013 ± 0.019, L1PA5 +0.001 ± 0.017
+(block SE). **No subfamily is lamina-enriched once composition and replication timing are held
+fixed** (0 of 179 at z > +3). The subfamily spread also narrows (sd 0.114 → 0.088). Do not
+report a young-L1-at-the-lamina result.
 
 What survives is one-sided: a group of **old L1M subfamilies remains distinctly
-lamina-depleted** beyond both covariates — L1M4c −0.398 ± 0.029, L1M3de −0.325 ± 0.066,
-L1MDb −0.301 ± 0.042, L1MB2 −0.264 ± 0.022, all with `top_chrom_frac` 0.08–0.14, so not
-chromosome artifacts. That is the only subfamily-level signal in this stage that survives
-full control.
+lamina-depleted** beyond both covariates — L1M4c −0.398 ± 0.048, L1M3de −0.325 ± 0.091,
+L1MDb −0.301 ± 0.054, L1MB2 −0.264 ± 0.062 (block SE; all ≥ 3.5 SE), all with
+`top_chrom_frac` 0.08–0.14. L1M4c stays at −0.407 under `--by-chrom`. That is the only
+subfamily-level signal in this stage that survives full control.
+
+How many subfamilies clear |z| > 3 on the joint control, bin SE → block SE: lamina 123 → 100,
+speckle 111 → 98, nucleolus 116 → 68, of 179. The lamina-depleted side is most of the 100.
 
 ## Trap: neither GC nor RT absorbs chromosome identity
 
@@ -248,29 +294,57 @@ that **26% of its copies (18% of its bins) are on chr19**, the most gene-dense,
 speckle-proximal chromosome in the genome.
 
 **Replication timing does not fix this**, which was the hope when the Repli-seq was pulled:
-the residual barely moves between covariates. Chromosome identity is a distinct confound from
-both composition and timing, and the fix is to stratify on chromosome explicitly (not yet
-done).
+the residual barely moves between covariates.
 
-`top_chrom_frac` is reported so the failure mode is visible. Median across 179 subfamilies is
+**Stratifying on chromosome does not fix it either, so "pure chromosome identity" was the
+wrong diagnosis.** `--by-chrom` takes each bin's expectation from its own chromosome's GC × RT
+cell:
+
+| `--by-chrom` setting | bins with a within-chromosome expectation (chr19) | L1M3a lamina |
+|---|---|---|
+| none | — | −0.910 ± 0.219 |
+| `--joint-strata 15` (default) | 85.6% (69%) | −0.941 ± 0.217 |
+| `--joint-strata 8` | 98.0% (89%) | −0.857 ± 0.225 |
+| `--joint-strata 5` | 99.6% (98%) | −0.529 ± 0.121 |
+
+Compared only with chr19 bins of matched GC and replication timing, L1M3a copies are still
+far from the lamina. The coarsest setting shrinks it, but it controls GC × RT less well,
+and L1M3a stays 4.4 SE out. Whatever drives it is sub-chromosomal: where on chr19 (and
+elsewhere) the copies cluster, not which chromosome they are on. That was not investigated
+further.
+
+`top_chrom_frac` is reported so the concentration is visible. Median across 179 subfamilies is
 0.090 (≈ what chromosome sizes predict) and the max is 0.18, so the flag threshold is 0.15 —
-8 subfamilies trip it. **A tripped row describes a chromosome, not a repeat family.**
+8 subfamilies trip it. **A tripped row may describe a region rather than a repeat family**;
+check it under `--by-chrom`, and read its block SE, which is what clustering inflates.
 
 ## Running it
 
 ```bash
 python src/nuclear/bin_covariates.py        # -> cache/bin_covariates_20000.npz (~4 min)
 python src/nuclear/repliseq_timing.py       # -> cache/repliseq_rt_20000.npz     (~6 min)
-python src/nuclear/te_nuclear_position.py   # -> results/nuclear/te_nuclear_position_both.tsv
+python src/nuclear/te_nuclear_position.py   # -> results/nuclear/te_nuclear_position_both_blk2mb_ctl.tsv (~1 min)
+python src/nuclear/te_nuclear_position.py --by-chrom   # -> ..._both_bychrom_blk2mb_ctl.tsv
 ```
 
-`--covariate {gc,rt,both}` selects the control and is part of the output filename, so the
-three runs cannot overwrite each other. Default `both`.
+`bin_covariates.py` reads the uncompressed GRCh38 primary-assembly FASTA and its `.fai`
+(default `data/GRCh38.primary_assembly.genome.fa`; `--fasta` to point elsewhere). The
+Repli-seq inputs are listed in `data/nuclear_manifest.tsv`.
+
+The output name is `te_nuclear_position_<covariate>[_bychrom][_blk<B>mb][_ctl].tsv`.
+`--covariate {gc,rt,both}` selects the control (default `both`); `--block-mb` the SE block
+(default 2; 0 = bin-clustered); `--no-controls` drops the LTR/DNA/L2/MIR rows; `--by-chrom`
+takes expectations within chromosome. **`--block-mb 0 --no-controls` writes the original
+`te_nuclear_position_<covariate>.tsv`** with bin-clustered SEs. `--joint-strata` is not in
+the filename, so runs that differ only in it overwrite each other.
+
+**Reproduced 2026-12-02 from a fresh download** (4DN TSA-seq and Repli-seq, GENCODE GRCh38
+FASTA; checksums in `data/SOURCES.tsv`): the three original tables came out byte-identical.
 
 `--gc-strata` defaults to 50 (see the convergence check above). `bin_covariates.py` is cached
 and depends only on the assembly and the rmsk table; rerun
-with `--force` only if `--bin` changes. The output table has 183 rows: 1 background,
-3 family, 179 subfamily (≥50 usable bins). Read `*_resid` for anything load-bearing and
+with `--force` only if `--bin` changes. The default output table has 206 rows: 1 background,
+3 family, 179 subfamily (≥50 usable bins), 23 control (2 classes: DNA, LTR; 21 families, including LINE/L2 and SINE/MIR). Read `*_resid` for anything load-bearing and
 check `top_chrom_frac` before believing a subfamily.
 
 ## What this stage cannot say

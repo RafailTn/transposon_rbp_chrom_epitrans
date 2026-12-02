@@ -78,7 +78,35 @@ genome, whose compartment behaviour is not captured by its bin-level GC. So
 chromosome concentration is reported per subfamily, and a subfamily with a high
 top_chrom_frac is describing a chromosome, not a repeat family.
 
-Usage: te_nuclear_position.py [--min-bins N] [--bin N]
+BIN CLUSTERS ARE NOT ENOUGH: THE SIGNAL IS AUTOCORRELATED OVER MEGABASES. The
+bin-clustered SE above treats neighbouring 20 kb bins as independent, but
+TSA-seq, GC and replication timing all vary over Mb-scale compartment domains,
+so adjacent bins share most of their value and the bin-level SE overstates
+precision by a large factor (it is what produced "+-0.001" and "~50 SE").
+--block-mb B (default 2) clusters on B-Mb genomic blocks instead -- still the
+Huber-White form, with a G/(G-1) small-sample factor -- so the error bar reflects
+how many independent compartment-scale regions a subfamily actually samples.
+n_blocks is reported next to n_eff. --block-mb 0 reproduces the bin-clustered
+SEs exactly. The bin-level SE is kept as *_se_bin for comparison.
+
+CHROMOSOME IDENTITY (--by-chrom). Neither GC nor RT absorbs it (L1M3a / chr19,
+README). With --by-chrom the expected value is the stratum mean WITHIN the bin's
+own chromosome (cells under --min-cell fall back to the genome-wide cell), so a
+residual cannot come from which chromosomes a subfamily sits on.
+
+NEGATIVE CONTROLS (on by default when data/hg38_rmsk.gtf.gz exists). All three
+families come out mildly lamina-depleted by the same amount after GC x RT. A
+shared offset like that is the signature of a BIN-level property -- repeat
+density, mappability shrinking the log2 ratio -- not of anything L1/Alu/SVA
+specific. Other repeat classes (LTR/ERV, DNA transposons, L2, MIR) are scored
+the same way from the full rmsk table, as rows with level control_class /
+control_family. If they carry the same offset, it is not a family result.
+
+Output: results/nuclear/te_nuclear_position_<covariate>[_bychrom][_blk<B>mb][_ctl].tsv
+(the bare _<covariate> name only with --block-mb 0, no --by-chrom, --no-controls).
+
+Usage: te_nuclear_position.py [--min-bins N] [--bin N] [--covariate C]
+                              [--block-mb B] [--by-chrom] [--no-controls]
 """
 import argparse
 import os
@@ -93,6 +121,10 @@ TSA = os.path.join(PROJ, "data", "tsa")
 KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
 CLS = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
 CACHE = os.path.join(PROJ, "cache")
+RMSK = os.path.join(PROJ, "data", "hg38_rmsk.gtf.gz")
+# Negative-control repeats: "Class" scores every family in the class plus the
+# class as a whole; "Class/Family" scores that family alone.
+CONTROLS = ("LTR", "DNA", "LINE/L2", "SINE/MIR")
 OUT = os.path.join(PROJ, "results", "nuclear")
 
 AXES = [("speckle", ["4DNFI625PP2A", "4DNFIFKMOD1L"]),
@@ -124,6 +156,17 @@ def parse_args():
     p.add_argument("--min-s-total", type=float, default=1.0,
                    help="minimum summed S-phase signal for a bin's RT to be "
                         "trusted; RT is a ratio and is noise below this")
+    p.add_argument("--block-mb", type=float, default=2.0,
+                   help="cluster the SE on genomic blocks of this many Mb "
+                        "(default 2); 0 = one 20 kb bin per cluster, the old, "
+                        "far too optimistic SE")
+    p.add_argument("--by-chrom", action="store_true",
+                   help="expected value from the stratum mean within the bin's "
+                        "own chromosome")
+    p.add_argument("--no-controls", action="store_true",
+                   help="skip the LTR/DNA/L2/MIR negative-control rows")
+    p.add_argument("--rmsk", default=RMSK,
+                   help="full UCSC rmsk table for the control repeats")
     p.add_argument("--gc-strata", type=int, default=50, dest="deciles",
                    help="number of equal-count GC strata for the residual. "
                         "Default 50, not 10: quantile strata are wildly unequal "
@@ -284,6 +327,44 @@ def main():
         expect[name] = e
         if thin_bins.any():
             pass
+    # Bin -> chromosome rank; offsets are ascending by construction.
+    ordered = sorted(chroms, key=lambda c: int(off[c]))
+    obounds = np.array([int(off[c]) for c in ordered])
+    chrom_of = np.searchsorted(obounds, np.arange(total), side="right") - 1
+
+    if a.by_chrom:
+        # Stratum mean within each chromosome; thin (chrom, cell) combinations
+        # keep the genome-wide expectation computed above.
+        idx2 = chrom_of[usable] * ncell + strat[usable]
+        n2 = len(ordered) * ncell
+        cnt2 = np.bincount(idx2, minlength=n2)
+        good2 = cnt2 >= a.min_cell
+        covered = good2[idx2].mean()
+        print("--by-chrom: %d (chrom, cell) combinations occupied, %d with >= %d bins; "
+              "%.1f%% of usable bins get a within-chromosome expectation, the rest "
+              "keep the genome-wide one" % ((cnt2 > 0).sum(), good2.sum(), a.min_cell,
+                                            100.0 * covered))
+        if covered < 0.8:
+            print("  !! under 80% covered: with --covariate both consider fewer "
+                  "--joint-strata (e.g. 8) so chromosome x cell stays estimable")
+        for name in sig:
+            sums = np.bincount(idx2, weights=sig[name][usable], minlength=n2)
+            m2 = np.where(good2, sums / np.maximum(cnt2, 1), np.nan)
+            e = expect[name].copy()
+            v = m2[idx2]
+            ok2 = np.isfinite(v)
+            eu = e[usable]
+            eu[ok2] = v[ok2]
+            e[usable] = eu
+            expect[name] = e
+
+    # Genomic blocks for the cluster-robust SE: (chromosome, floor(pos / B)).
+    if a.block_mb > 0:
+        bpb = max(1, int(round(a.block_mb * 1e6 / a.bin)))     # bins per block
+        local = np.arange(total) - obounds[chrom_of]
+        block_of = chrom_of.astype(np.int64) * (10 ** 6) + local // bpb
+    else:
+        block_of = np.arange(total)
     dec = np.nanpercentile(gc[usable], np.linspace(0, 100, 11))
     di = np.clip(np.searchsorted(dec, gc[usable], side="right") - 1, 0, 9)
     for nm in ("speckle", "lamina"):
@@ -333,33 +414,39 @@ def main():
 
     binidx, fam, sub, cls = binidx[keep], fam[keep], sub[keep], cls[keep]
 
-    # Bin -> chromosome, for the concentration diagnostic. offsets are ascending
-    # by construction, so one searchsorted recovers the chromosome of any bin.
-    ordered = sorted(chroms, key=lambda c: int(off[c]))
-    obounds = np.array([int(off[c]) for c in ordered])
-
     names = [n for n, _ in AXES]
 
-    def wstat(v, w):
-        """Copy-weighted mean with a bin-clustered (Huber-White) SE.
+    def wstat(v, w, g=None):
+        """Copy-weighted mean with a cluster-robust (Huber-White) SE.
 
         v and w are per-BIN: v the bin's value, w how many of this subfamily's
-        copies fall in it. Var(m) = sum w^2 (v-m)^2 / (sum w)^2 treats each bin
-        as one independent cluster, which is the assumption that fails if you
-        divide by sqrt(n_copies) instead.
+        copies fall in it. With g=None every bin is its own cluster:
+        Var(m) = sum w^2 (v-m)^2 / (sum w)^2 -- the original, bin-clustered SE.
+        With g (a cluster id per bin, e.g. its 2 Mb block) the weighted
+        residuals are summed within each cluster first, times G/(G-1), so bins
+        that share a compartment domain are not counted as independent.
+        Returns (mean, se, n_clusters).
         """
         W = w.sum()
         m = float((w * v).sum() / W)
         if v.size < 2:
-            return m, float("nan")
-        se = float(np.sqrt((w ** 2 * (v - m) ** 2).sum()) / W)
-        return m, se
+            return m, float("nan"), v.size
+        if g is None:
+            return m, float(np.sqrt((w ** 2 * (v - m) ** 2).sum()) / W), v.size
+        _, inv = np.unique(g, return_inverse=True)
+        cs = np.bincount(inv, weights=w * (v - m))
+        G = cs.size
+        if G < 2:
+            return m, float("nan"), G
+        return m, float(np.sqrt((cs ** 2).sum() * G / (G - 1)) / W), G
 
-    def rows(labels, tag):
+    def rows(labels, tag, bidx=None, famarr=None):
+        bidx = binidx if bidx is None else bidx
+        famarr = fam if famarr is None else famarr
         out = []
         for lab in sorted(set(labels)):
             k = labels == lab
-            ub, w = np.unique(binidx[k], return_counts=True)
+            ub, w = np.unique(bidx[k], return_counts=True)
             w = w.astype(np.float64)
             n_bins = ub.size
             n_cop = int(k.sum())
@@ -370,31 +457,72 @@ def main():
                  "n_eff": n_eff, "copies_per_bin": n_cop / float(n_bins),
                  "top_chrom_frac": float(cc.max()) / n_bins,
                  "gc_mean": float((w * gc[ub]).sum() / w.sum())}
-            if tag == "subfamily":
-                fs = set(fam[k])
+            if tag in ("subfamily", "control_family"):
+                fs = set(famarr[k])
                 r["family"] = fs.pop() if len(fs) == 1 else "|".join(sorted(fs))
             else:
                 r["family"] = lab
-            cell = strat[ub]
+            g = block_of[ub] if a.block_mb > 0 else None
             for nm in names:
                 v = sig[nm][ub]
-                m, se = wstat(v, w)
-                mr, ser = wstat(v - expect[nm][ub], w)
+                m, se, nblk = wstat(v, w, g)
+                mr, ser, _ = wstat(v - expect[nm][ub], w, g)
                 r["%s_mean" % nm] = m
                 r["%s_se" % nm] = se
                 r["%s_resid" % nm] = mr
                 r["%s_resid_se" % nm] = ser
+                r["%s_resid_se_bin" % nm] = wstat(v - expect[nm][ub], w)[1]
+            r["n_blocks"] = nblk
             lm = sig["lamina"][ub] - sig["nucleolus_MKI67IP"][ub]
             lmr = ((sig["lamina"][ub] - expect["lamina"][ub])
                    - (sig["nucleolus_MKI67IP"][ub]
                       - expect["nucleolus_MKI67IP"][ub]))
-            r["lam_minus_nuc"], r["lam_minus_nuc_se"] = wstat(lm, w)
-            r["lam_minus_nuc_resid"], r["lam_minus_nuc_resid_se"] = wstat(lmr, w)
+            r["lam_minus_nuc"], r["lam_minus_nuc_se"], _ = wstat(lm, w, g)
+            r["lam_minus_nuc_resid"], r["lam_minus_nuc_resid_se"], _ = wstat(lmr, w, g)
             out.append(r)
         return out
 
     allrows = rows(fam, "family")
     subrows = [r for r in rows(sub, "subfamily") if r["n_bins"] >= a.min_bins]
+
+    # ---- negative-control repeat classes ------------------------------------
+    ctlrows = []
+    if not a.no_controls:
+        if not os.path.exists(a.rmsk):
+            print("\n(no %s -- negative-control rows skipped)" % a.rmsk)
+        else:
+            import gzip
+            want_cls = {c for c in CONTROLS if "/" not in c}
+            want_fam = {c for c in CONTROLS if "/" in c}
+            cb, cc, cf = [], [], []
+            opener = gzip.open if a.rmsk.endswith(".gz") else open
+            with opener(a.rmsk, "rt") as fh:
+                for ln in fh:
+                    if ln[0] == "#":
+                        continue
+                    f = ln.split("\t", 13)
+                    rc, rf = f[11], f[12]
+                    cf_name = "%s/%s" % (rc, rf)
+                    if rc not in want_cls and cf_name not in want_fam:
+                        continue
+                    if "?" in rc or "?" in rf:           # uncertain annotations
+                        continue
+                    c = f[5]
+                    if c not in off:
+                        continue
+                    b = ((int(f[6]) + int(f[7])) // 2) // a.bin   # 0-based midpoint
+                    if b >= int(nb[c]):
+                        continue
+                    cb.append(int(off[c]) + b); cc.append(rc); cf.append(cf_name)
+            cb = np.array(cb, np.int64); cc = np.array(cc); cf = np.array(cf)
+            ck = usable[cb]
+            cb, cc, cf = cb[ck], cc[ck], cf[ck]
+            print("\nnegative controls: %d copies in usable bins (%s)"
+                  % (cb.size, ", ".join(CONTROLS)))
+            in_cls = np.isin(cc, list(want_cls))
+            ctlrows = rows(cc[in_cls], "control_class", cb[in_cls], cc[in_cls])
+            ctlrows += [r for r in rows(cf, "control_family", cb, cc)
+                        if r["n_bins"] >= a.min_bins]
     # genome background, for reference
     nb_u = int(usable.sum())
     bg = {"level": "background", "name": "all_usable_bins", "family": "-",
@@ -405,22 +533,35 @@ def main():
                                   - sig["nucleolus_MKI67IP"][usable]).mean()),
           "lam_minus_nuc_resid": 0.0, "lam_minus_nuc_se": float("nan"),
           "lam_minus_nuc_resid_se": float("nan")}
+    bg["n_blocks"] = int(np.unique(block_of[usable]).size)
     for nm in names:
         bg["%s_mean" % nm] = float(sig[nm][usable].mean())
         bg["%s_resid" % nm] = 0.0
         bg["%s_se" % nm] = float("nan")
         bg["%s_resid_se" % nm] = float("nan")
+        bg["%s_resid_se_bin" % nm] = float("nan")
 
-    cols = (["level", "name", "family", "n_copies", "n_bins", "n_eff",
-             "copies_per_bin", "top_chrom_frac", "gc_mean"]
+    legacy = a.block_mb <= 0 and not a.by_chrom and a.no_controls
+    cols = (["level", "name", "family", "n_copies", "n_bins", "n_eff"]
+            + ([] if legacy else ["n_blocks"])
+            + ["copies_per_bin", "top_chrom_frac", "gc_mean"]
             + ["%s_%s" % (n, s) for n in names
-               for s in ("mean", "se", "resid", "resid_se")]
+               for s in (("mean", "se", "resid", "resid_se") if legacy else
+                         ("mean", "se", "resid", "resid_se", "resid_se_bin"))]
             + ["lam_minus_nuc", "lam_minus_nuc_se",
                "lam_minus_nuc_resid", "lam_minus_nuc_resid_se"])
-    path = os.path.join(OUT, "te_nuclear_position_%s.tsv" % a.covariate)
+    suffix = a.covariate
+    if a.by_chrom:
+        suffix += "_bychrom"
+    if a.block_mb > 0:
+        suffix += "_blk%gmb" % a.block_mb
+    if not a.no_controls and ctlrows:
+        suffix += "_ctl"
+    path = os.path.join(OUT, "te_nuclear_position_%s.tsv" % suffix)
     with open(path, "w") as fh:
         fh.write("\t".join(cols) + "\n")
-        for r in [bg] + allrows + sorted(subrows, key=lambda x: (x["family"], x["name"])):
+        for r in ([bg] + allrows + sorted(subrows, key=lambda x: (x["family"], x["name"]))
+                  + ctlrows):
             fh.write("\t".join(
                 ("%.5g" % r[c]) if isinstance(r[c], float) else str(r.get(c, ""))
                 for c in cols) + "\n")
@@ -434,11 +575,22 @@ def main():
             r["name"][:6], r["n_copies"], r["n_bins"], r["n_eff"], r["gc_mean"],
             "  ".join("%+6.3f/%+6.3f" % (r["%s_mean" % n], r["%s_resid" % n])
                       for n in names)))
-    print("\n=== GC-residual with cluster-robust SE (bin = cluster) ===")
-    for r in allrows:
-        print("  %-4s %s" % (r["name"][:4], "  ".join(
+    print("\n=== residual with cluster-robust SE (%s = cluster) ==="
+          % ("%g Mb block" % a.block_mb if a.block_mb > 0 else "bin"))
+    for r in allrows + [r for r in ctlrows if r["level"] == "control_class"]:
+        print("  %-5s %s" % (r["name"][:5], "  ".join(
             "%-9s %+6.3f+-%.3f" % (n[:9], r["%s_resid" % n], r["%s_resid_se" % n])
             for n in ("speckle", "lamina", "nucleolus_MKI67IP"))))
+    if a.block_mb > 0:
+        print("  (bin-clustered SE for comparison: %s)" % ", ".join(
+            "%s lamina %.4f" % (r["name"], r["lamina_resid_se_bin"]) for r in allrows))
+    if ctlrows:
+        print("\n=== negative controls vs TE families, lamina residual ===")
+        for r in allrows + ctlrows:
+            if r["level"] in ("family", "control_class", "control_family"):
+                print("  %-15s %-14s %+7.3f +- %.3f   (%d copies, %d blocks)"
+                      % (r["level"], r["name"][:14], r["lamina_resid"],
+                         r["lamina_resid_se"], r["n_copies"], r["n_blocks"]))
 
     print("\n=== lamina - nucleolus, the contrast GC does not predict ===")
     for r in [bg] + allrows:
@@ -480,8 +632,9 @@ def main():
         print("\n%d of %d subfamilies have >15%% of their bins on one chromosome; "
               "those rows describe a chromosome, not a family." % (len(conc), len(subrows)))
 
-    print("\nwrote %s  (%d rows: 1 background, %d family, %d subfamily)"
-          % (path, 1 + len(allrows) + len(subrows), len(allrows), len(subrows)))
+    print("\nwrote %s  (%d rows: 1 background, %d family, %d subfamily, %d control)"
+          % (path, 1 + len(allrows) + len(subrows) + len(ctlrows), len(allrows),
+             len(subrows), len(ctlrows)))
 
 
 if __name__ == "__main__":

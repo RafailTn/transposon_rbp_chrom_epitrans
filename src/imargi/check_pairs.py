@@ -66,8 +66,10 @@ import numpy as np
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PAIRS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
     PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")
-GENCODE = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser(
-    "~/Downloads/hg38/gencode.v47.primary_assembly.annotation.gtf.gz")
+# Same release 08_partition_copies.py used; pass the GTF as argv[2] to override
+# (the committed pairs_checks.txt was built from gencode.v47.primary_assembly).
+GENCODE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+    PROJ, "data", "gencode.v48.annotation.gtf.gz")
 KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
 CLASSES = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
 OUT = os.path.join(PROJ, "results", "imargi")

@@ -25,11 +25,14 @@ context, never evidence for the H1 result.
 ## Why this assay and not the others
 
 `src/chrrna` established that Alu and SVA antisense RNA is chromatin-retained, and
-`src/mintseq` that SVA antisense is the only antisense repeat class where m6A is not
-depleted. Both are **necessary but very weak** evidence: pervasive nascent transcription
-is chromatin-retained by definition and looks identical in those assays. Neither can show
-the defining property of an architectural RNA — acting in *trans*, at loci other than
-where it was transcribed. iMARGI measures exactly that.
+`src/mintseq` that SVA antisense is the least m6A-depleted antisense repeat class. Both are
+**necessary but very weak** evidence: pervasive nascent transcription is chromatin-retained
+by definition and looks identical in those assays. (The MINT-Seq result is weaker than it
+first read: split by host context, SVA antisense on *intergenic* copies is depleted,
+median log2 IP/input −0.57; the "not depleted" figure came from intronic copies whose
+antisense channel is host pre-mRNA. See `src/mintseq/README.md`.) Neither can show the
+defining property of an architectural RNA — acting in *trans*, at loci other than where it
+was transcribed. iMARGI measures exactly that.
 
 (Those stages are K562. They motivate the question; they cannot confirm the answer, both
 because they measure something else and because they are a different cell line.)
@@ -146,49 +149,135 @@ SVA copies carrying at least one RNA-end contact, from the census:
 not the tens that a strict-unique pipeline would have left — the `--min-mapq 1` finding
 explains the difference.
 
-## Result: the hypothesis is not supported for SVA
+## Result: TE RNA reaches as far as an ordinary transcript of the same depth — no farther
 
-`extract_rna_ends.py` then `trans_test.py --shifts 1000` (intergenic copies, 337
-categories). Statistic = fraction of a subfamily's contacts reaching cis-distal (>1 Mb)
-or trans, against a 1000-shift toroidal null and an abundance-matched pre-mRNA baseline.
+**This section was rewritten on 2026-12-02**, after a rerun on the public 4DN pairs. The
+first version reported the opposite: "TE-derived RNA is systematically more locally
+tethered than its position predicts". That result came from the abundance mismatch
+described in "The references" below, and it is **withdrawn**. What it was, and why it read
+the way it did, is kept under "Superseded" at the end.
 
-**Every SVA category sits at or below its position-matched null.** z ranges from −6.39
-(SVA_D sense) to +1.04 (SVA_E sense); all q = 1. Nothing is distal-enriched. **No category
-of any family survives BH** — the maximum z over all 337 is +2.99.
+`extract_rna_ends.py` then `trans_test.py --shifts 1000`, on intergenic copies (337
+categories on `distal`, 331 on `cisdistal`). The statistics are unchanged:
+`distal` = (cis-distal + trans) / all, `cisdistal` = cis-distal / (cis-proximal + cis-distal),
+with 1 Mb as the cis-distal threshold. What changed is what they are compared with.
 
-The two references behave differently, which is why both exist:
+### What the test compares against now
 
-| family | orient | median (obs − pre-mRNA) | median (obs − shift null) |
-|---|---|---|---|
-| SVA | antisense | **−0.023** | −0.155 |
-| SVA | sense | −0.275 | −0.366 |
-| Alu | antisense | −0.313 | −0.279 |
-| Alu | sense | −0.288 | −0.268 |
-| L1 | antisense | −0.401 | −0.343 |
-| L1 | sense | −0.472 | −0.418 |
+- **Shift null in intergenic space** (`--null-space intergenic`, the default). Copies are
+  shifted rigidly inside concatenated intergenic sequence: the genome minus every GENCODE
+  gene, which is how the `intergenic` class is defined. The first version shifted them
+  genome-wide, so about half landed in gene bodies.
+- **Matched on per-copy abundance.** Every copy, observed or shifted, is binned by its own
+  contact count (0, then log2 bins 1, 2–3, 4–7, …; `--strata 14`). The null fraction is
+  computed per stratum and combined with the observed category's own stratum weights
+  (direct standardisation). That is `null_mean`. `null_mean_raw` is the unstratified ratio
+  of sums, which is what the first version reported.
+- **Pre-mRNA reference matched per source.** Protein-coding intron windows
+  (`--ref-window 1000` bp, transcript strand) are binned the same way and weighted by the
+  category's strata (`premrna_ref`). This replaces a lookup that matched a category's
+  *total* contacts against per-gene deciles.
+- `w_unmatched` and `w_unmatched_ref` are 0 in every row of every run: no observed stratum
+  lacked a null or a reference.
 
-SVA antisense is the least locally-tethered TE category and the only one anywhere near
-parity with abundance-matched pre-mRNA (−0.023). Against the shift null it is clearly
-below. That gap is the whole point of the null: "SVA RNA acts at a distance" and "SVA
-copies sit in places where RNA is generally distal" predict the same pre-mRNA comparison
-and are separated only by position matching. **Read on the pre-mRNA baseline alone, SVA
-antisense would look like a near-positive; it is not one.**
+### Each correction alone halves the null
 
-The broader finding points the other way: **TE-derived RNA is systematically *more*
-locally tethered than its position predicts**, most extremely L1 sense (−0.418). That
-ordering is internally consistent within H1 — L1 sense is also the most cis-proximal
-category measured here (45.1%), which is what host pre-mRNA passengers predict. (`src/chrrna`
-reached a compatible conclusion about L1 sense, but it is K562 and a different assay, so it
-is noted rather than counted.)
+| null | shifted into | per-copy strata | median null | median obs − null | below null | enriched (q < 0.05) | more local (q_lo < 0.05) |
+|---|---|---|---|---|---|---|---|
+| first version | genome | no | 0.668 | −0.349 | 334 / 337 | 0 | not tested |
+| `--null-space genome` | genome | yes | 0.331 | −0.035 | 241 / 337 | 81 | 201 |
+| default | intergenic | yes | **0.234** | **+0.069** | 54 / 337 | **240** | 1 |
 
-**The top category is AluYa5 sense** (z = 2.99, q = 0.47 — nominally highest, not
-significant; distal 0.784 vs null 0.666 vs pre-mRNA 0.601; 2,378 contacts over 1,201
-copies). Do not chase it. AluYa5 is the youngest and most self-similar Alu subfamily, so
-it is the biggest magnet for reads mismapped from other Alu copies genome-wide — and such
-reads carry DNA ends scattered across the genome, which is exactly a distal-looking
-signature. The shift null does not control for this, because it moves anchors to positions
-that attract no such mismapping. AluYe5 sense follows the same youth ordering. The MAPQ
-section below settles that this is mismapping and not signal.
+(`distal`, MAPQ ≥ 1.) The median observed fraction is 0.318 in every row. Only the
+reference moves. Intergenic space alone takes the null from 0.668 to 0.320 (`null_mean_raw`
+of the default run). Strata alone take it to 0.331. Together they reach 0.234. The same
+happens on `cisdistal`: 0.219 → 0.067 → 0.039, against an observed median of 0.057.
+
+### Calibration: `--scramble`, and what it says about the margin
+
+`--scramble` relocates the observed anchors once by a null draw, then runs the identical
+test (`cisdistal`, 340 categories). It finds **0 enriched**. It also finds **2 "more local"
+at q < 0.05** (L1M7 sense, L1PBa antisense), and the script prints its miscalibration
+warning for anything non-zero. The lower tail is over-represented: p < 0.05 in 44 of 340,
+against 6 in the upper tail; median z −0.35, sd 1.02.
+
+So the null runs slightly **high**. Enrichment calls are conservative. "More local" calls
+are not trustworthy at the margin, so the single such category in each real run (L1PA15
+sense on `distal`, L1M2a antisense on `cisdistal`) is not read as a finding.
+
+A second caveat sits in `null_fallback`: the weight share of (shift, stratum) cells where a
+shift happened to contain no copies of that stratum and took the pooled fraction instead.
+That shrinks `null_sd`, so z is overstated. The median is 0.007, which is negligible. A few
+rows are high: L1M2a antisense 0.79, AluYa5 sense 0.55, AluYe5 sense 0.41. For those, read
+obs − null rather than z. Family medians below are point estimates and are unaffected.
+
+### The result, family by family
+
+Medians over categories. Each cell is obs − matched null / obs − matched pre-mRNA:
+
+| family | orient | n | `distal`, MAPQ ≥ 1 | `distal`, MAPQ ≥ 30 | `cisdistal` |
+|---|---|---|---|---|---|
+| SVA | antisense | 6 | +0.272 / +0.098 | +0.184 / **−0.006** | +0.074 / **+0.007** |
+| SVA | sense | 6 | +0.136 / −0.075 | +0.094 / −0.092 | +0.021 / −0.045 |
+| Alu | antisense | 38 | +0.150 / +0.081 | +0.108 / +0.021 | +0.021 / +0.001 |
+| Alu | sense | 38 | +0.162 / +0.095 | +0.127 / +0.032 | +0.022 / +0.001 |
+| L1 | antisense | 125 | +0.071 / −0.085 | +0.079 / −0.088 | +0.023 / −0.029 |
+| L1 | sense | 124 | +0.039 / −0.118 | +0.045 / −0.117 | +0.011 / −0.037 |
+
+Distal-enriched at q < 0.05: 240 / 337 (`distal`), 247 / 335 (MAPQ ≥ 30), 230 / 331
+(`cisdistal`).
+
+Read against the two references separately:
+
+1. **Against intergenic background of the same depth, every family's RNA is more distal**,
+   in both orientations, on both statistics, at both MAPQ thresholds.
+2. **Against nascent pre-mRNA of the same depth, no family is meaningfully more distal.**
+   Alu and SVA antisense reach parity once ambiguous alignments are removed (MAPQ ≥ 30:
+   +0.021, +0.032, −0.006) and on the cis channel (+0.001, +0.001, +0.007). L1 sits below
+   pre-mRNA throughout (−0.03 to −0.12).
+
+The two together say that a TE-anchored RNA end behaves like a real transcript. Random
+intergenic positions with a few contacts carry a larger share of local products, whatever
+those are, and that is why a transcript of any kind clears them. "More distal than
+background" is a property of being transcribed, not of being a TE.
+
+### Is the excess mismapping? Split by subfamily age
+
+| group | orient | n | MAPQ ≥ 1: vs null / vs pre-mRNA | MAPQ ≥ 30: vs null / vs pre-mRNA | contacts kept at MAPQ ≥ 30 |
+|---|---|---|---|---|---|
+| L1 old (L1MB–L1ME, L1M, HAL) | antisense | 87 | +0.069 / −0.062 | +0.077 / −0.062 | 97.3% |
+| L1 old | sense | 86 | +0.048 / −0.088 | +0.057 / −0.089 | 97.1% |
+| L1 young (L1HS, L1PA) | antisense | 18 | +0.068 / −0.177 | +0.064 / −0.183 | 77.6% |
+| L1 young | sense | 18 | −0.012 / −0.273 | −0.007 / −0.277 | 79.5% |
+| AluJ / FAM / FLAM | antisense | 5 | +0.060 / +0.015 | +0.039 / −0.002 | 90.2% |
+| AluS | antisense | 17 | +0.154 / +0.089 | +0.117 / +0.033 | 75.4% |
+| AluY | antisense | 15 | +0.149 / +0.065 | +0.101 / −0.011 | 58.0% |
+| AluY | sense | 15 | +0.233 / +0.156 | +0.168 / +0.065 | 58.2% |
+| SVA | antisense | 6 | +0.272 / +0.098 | +0.184 / −0.006 | 47.8% |
+
+**The excess over background is not mismapping.** Old L1 keeps 97% of its contacts at
+MAPQ 30, so ambiguous alignment cannot be what drives it, yet it sits +0.05 to +0.08 above
+background at both thresholds.
+
+**The excess over pre-mRNA is where ambiguous alignment shows.** Where it exists (Alu, SVA
+antisense) it shrinks with MAPQ in proportion to how much depth the group loses: SVA
+antisense +0.098 → −0.006, AluY antisense +0.065 → −0.011, AluS +0.09 → +0.03. The
+youngest subfamilies (AluY, L1PA2/3, SVA_F, L1HS) also head the z ranking. That is the same
+signature as AluYa5 below.
+
+### SVA: the hypothesis is still not supported, now on a fair test
+
+- Against background, SVA antisense is the most distal category in every run (+0.272 on
+  `distal`). SVA_F and SVA_D antisense are among the highest z (+20.7, +19.6).
+- Against pre-mRNA of equal depth it is +0.098 at MAPQ ≥ 1, **−0.006 at MAPQ ≥ 30**, and
+  **+0.007 on `cisdistal`**. Per subfamily on the cis channel, SVA_A–F antisense range from
+  −0.008 to +0.041.
+- The MAPQ ≥ 1 excess lives in the trans channel and in ambiguous alignments. Young SVA_F
+  antisense shows it most clearly: +0.242 (`distal`) → +0.109 (MAPQ ≥ 30) → +0.041 (cis).
+
+SVA antisense RNA reaches as far as nascent pre-mRNA of the same depth, and no farther. The
+verdict "not supported" stands. The first version's reason for it, that SVA sat below a
+position-matched null, does not: that was the abundance mismatch.
 
 ### What this test cannot see
 
@@ -198,66 +287,34 @@ action; it does not rule out focused targeting.
 
 The 1 Mb cis-distal threshold is a convention, not a measurement.
 
-## The cis-restricted rerun, which is the better-aimed test
+## Why the cis-restricted statistic is the one to quote
 
-`distal_frac` above pools cis-distal **and** trans. That answers "is this RNA non-local at
-all", but it is not the test for the architectural hypothesis people actually mean. **Xist,
-Airn and Kcnq1ot1 all act in cis** — they spread along the chromosome they were transcribed
-from and do essentially nothing in trans. Trans-acting architectural RNA (Firre) is the rare
+`distal` pools cis-distal **and** trans. That answers "is this RNA non-local at all", but
+it is not the test for the architectural hypothesis people actually mean. **Xist, Airn and
+Kcnq1ot1 all act in cis** — they spread along the chromosome they were transcribed from and
+do essentially nothing in trans. Trans-acting architectural RNA (Firre) is the rare
 exception, not the model.
 
 That is a numerical problem, not only a conceptual one. Over TE-anchored contacts this
 library is **56.9% trans, 9.6% cis-distal, 33.5% cis-proximal**, so the pooled statistic
-runs about six parts trans to one part cis-distal: a cis-spreading signal can move a long
+runs about six parts trans to one part cis-distal. A cis-spreading signal can move a long
 way without shifting it, and the channel that dominates it is where ambient ligation lives.
 
-`--statistic cisdistal` conditions on the RNA having stayed on its own chromosome —
-`cis-distal / (cis-proximal + cis-distal)` — dropping trans from the denominator entirely.
-The dclass triple was already carried through `obs`, `null` and the baseline; only the last
-line collapsed it. Tallies now dump to `tallies_<class>.npz`, so a further reduction never
-costs another hour-long run.
+`--statistic cisdistal` conditions on the RNA having stayed on its own chromosome,
+cis-distal / (cis-proximal + cis-distal), and drops trans from the denominator. The
+results above agree with that choice: on `cisdistal` every family sits within 0.05 of
+depth-matched pre-mRNA, and the MAPQ ≥ 1 excesses seen on `distal` (SVA antisense +0.098,
+Alu +0.08 to +0.10) are gone.
 
-```bash
-python src/imargi/trans_test.py --statistic cisdistal --shifts 1000
-# -> results/imargi/trans_test_intergenic_cisdistal.tsv
-```
+Cis-restriction roughly halves an already thin channel — SVA_D antisense keeps 1,242 cis
+contacts of 2,652 total. Aggregate and feature-level tests are fine at that depth; a
+per-source genome-wide bin scan is not.
 
-### Result: not one category exceeds its null
-
-**The maximum z over all 331 categories is +0.03.** Not a single category exceeds its
-position-matched null by any meaningful margin, let alone reaches significance; every
-q = 1. Family medians stay negative against both references, so the "TE RNA is more locally
-tethered than its position predicts" finding holds on the cis channel too:
-
-| family | orient | median (obs − pre-mRNA) | median (obs − shift null) |
-|---|---|---|---|
-| SVA | antisense | **−0.091** | −0.108 |
-| SVA | sense | −0.159 | −0.167 |
-| Alu | antisense | −0.256 | −0.150 |
-| Alu | sense | −0.262 | −0.155 |
-| L1 | antisense | −0.314 | −0.154 |
-| L1 | sense | −0.344 | −0.175 |
-
-Two things change materially against the pooled statistic, and both remove a near-positive:
-
-**SVA antisense vs pre-mRNA goes from −0.023 to −0.091.** Its near-parity with
-abundance-matched pre-mRNA lived in the trans channel. On the cis channel — the one the
-spreading hypothesis actually predicts — it is clearly below nascent pre-mRNA, not at
-parity with it.
-
-**AluYa5 sense collapses from z = 2.99 to z = −0.76 (q = 1).** The pooled test's top
-category does not survive cis-restriction. This is exactly what the mismapping explanation
-predicts: reads mismapped from Alu copies genome-wide carry DNA ends scattered across
-*chromosomes*, inflating trans and not cis-distal. The cis test is the one to quote.
-
-Every SVA category sits at or below its null (z −4.32 to +0.03), with the shift null saying
-RNA from comparable positions reaches ~21% cis-distal while SVA sense manages far less.
-
-## The AluYa5 hit was mismapping — confirmed by MAPQ, not by replicates
+## The AluYa5 hit was mismapping — the case rests on the observed collapse
 
 The pairs carry **`mapq1` and `mapq2`** (columns 9–10; `pairtools parse --add-columns
-mapq,cigar`). `extract_rna_ends.py` now stores both, and `trans_test.py --min-mapq N`
-filters on the RNA end's own MAPQ before the cumsum.
+mapq,cigar`). `extract_rna_ends.py` stores both, and `trans_test.py --min-mapq N` filters
+on the RNA end's own MAPQ before the cumsum.
 
 **Replicate splits cannot test this and it was a mistake to suggest they could.**
 Mismapping is systematic, not stochastic: both bioreps sequence the same repeat families,
@@ -270,21 +327,21 @@ MAPQ does test it, because the mechanism is specific. A mismapped RNA end puts t
 origin — so measured against the wrong anchor it looks far away. Mismapping manufactures a
 distal signature, and `mapq1` is what discriminates.
 
-Rerunning the *same* pooled `distal` statistic that produced the top ranking, one variable
-changed:
+AluYa5 sense was the top category of the first version (distal 0.784). Against the matched
+references:
 
-| category | statistic | n | frac | null | z | q |
+| category | `distal` | n | obs | matched null | matched pre-mRNA | obs − pre-mRNA |
 |---|---|---|---|---|---|---|
-| AluYa5 sense | distal, MAPQ≥1 | 2,378 | 0.784 | 0.666 | **+2.99** | 0.47 |
-| AluYa5 sense | distal, MAPQ≥30 | 546 | **0.291** | 0.657 | **−9.53** | 1 |
-| AluYe5 sense | distal, MAPQ≥1 | 1,728 | 0.628 | 0.660 | −0.55 | 1 |
-| AluYe5 sense | distal, MAPQ≥30 | 708 | 0.360 | 0.653 | −5.30 | 1 |
+| AluYa5 sense | MAPQ ≥ 1 | 2,378 | **0.784** | 0.624 | 0.624 | **+0.160** |
+| AluYa5 sense | MAPQ ≥ 30 | 546 | **0.291** | 0.125 | 0.259 | **+0.032** |
+| AluYe5 sense | MAPQ ≥ 1 | 1,719 | 0.629 | 0.480 | 0.511 | +0.118 |
+| AluYe5 sense | MAPQ ≥ 30 | 699 | 0.358 | 0.207 | 0.302 | +0.056 |
 
-The signal does not merely weaken — it **inverts**, from well above the null to far below it.
-High-confidence AluYa5 RNA is strongly locally tethered like every other TE category; the
-0.784 was carried entirely by ambiguous alignments.
+Four observations make it mismapping:
 
-Three checks make this conclusive rather than a power failure:
+**The observed fraction collapses, and the typical category's does not.** AluYa5 sense
+falls 0.784 → 0.291, a drop of 0.49. The median category moves 0.318 → 0.291, a drop of
+0.03.
 
 **The depth cost tracks subfamily age**, which is the mismapping prediction and nothing
 else. Pooled over all categories 86.2% of RNA ends survive MAPQ 30. AluYa5 sense keeps 23%:
@@ -300,42 +357,31 @@ else. Pooled over all categories 86.2% of RNA ends survive MAPQ 30. AluYa5 sense
 | L1M2a1 sense (old) | 99.7% |
 | L1M2a1 antisense (old) | 100.0% |
 
-**The null is unmoved**: median shift −0.0090 across shared categories (range −0.0113 to
-−0.0063). A 49-point collapse in the observation against a 1-point shift in the reference is
-not a filtering artifact.
+**Its excess over depth-matched pre-mRNA falls fivefold**, +0.160 → +0.032, to the level
+of any other Alu at MAPQ ≥ 30 (Alu sense median +0.032).
 
-**The surviving 546 contacts still estimate the fraction precisely** — SE ≈ 0.019, putting
-the observed 0.291 about **19 SE below** the null. Depth collapsed, but the remaining
-estimate is sharp and points the other way. That is a confirmed artifact, not an
-inconclusive one.
+**The within-intron test reproduces the collapse where depth does not collapse** — Alu
+categories there keep 69–83% of their contacts and their `te_frac` still drops (AluSc5
+sense 0.042 → 0.025 on 83% retention). See that section.
 
-Two further H1-internal results point the same way, and neither shares the depth-loss
-weakness:
+**Three statements from the first version do not carry over.** All three were about the
+first version's null:
 
-- **Cis-restriction alone kills it**, at full MAPQ≥1 depth: AluYa5 sense goes from z = 2.99
-  pooled to **z = −0.76** on `cisdistal` with no MAPQ filter at all. Mismapped reads scatter
-  DNA ends across *chromosomes*, so they inflate trans and not cis-distal. No contacts were
-  discarded to get this.
-- **The within-intron test reproduces the collapse where depth does not collapse** — Alu
-  categories there keep 69–83% of their contacts and their `z_gene` still evaporates
-  (AluSc5 sense +6.38 → +0.02 on 83% retention). See that section.
+- "It inverts, to z = −9.53 at MAPQ ≥ 30." Against the matched null AluYa5 sense at
+  MAPQ ≥ 30 is z = +14.3, like every Alu category.
+- "The null is unmoved by MAPQ." The matched null moves 0.624 → 0.125, and it has to:
+  filtering on MAPQ lowers per-copy counts, which moves copies into lower strata, which are
+  less distal. A depth-matched reference must move with depth. The first version's null
+  stayed put because it was not matched on depth.
+- "Cis-restriction alone kills it (z = −0.76)." Against the matched null AluYa5 sense on
+  `cisdistal` is z = +16.0 (obs 0.199, null 0.097, pre-mRNA 0.113). Its `null_fallback` is
+  0.55, so that z is overstated, but the sign is not in doubt.
 
-So the case rests on four independent H1 observations: the inversion, the age-ordered depth
-cost, the unmoved null, and two full-depth reproductions that spend no reads. **This is why
-no second cell line is invoked.** Mismapping is a property of the *reference* and of a
-subfamily's self-similarity, so it is demonstrable within one library — and the alternative
-corroboration is unavailable anyway, since the only other dataset here had unresolved CNV
-(see the provenance rule). Do not re-litigate the AluYa5 hit on H1 evidence; it is settled.
-
-**At MAPQ≥30 the maximum z over all 335 categories is 1.84 and nothing has q < 0.05.** The
-pooled test agrees with the cis-restricted test: no TE subfamily in either orientation
-shows distal enrichment over its position-matched null, on either statistic.
-
-### What this costs
-
-Cis-restriction roughly halves an already thin channel — SVA_D antisense keeps 1,199 cis
-contacts of 2,652 total. Aggregate and feature-level tests are fine at that depth; a
-per-source genome-wide bin scan is not (see the power table in the follow-up notes).
+The case therefore rests on the observed collapse, the age-ordered depth cost, the fivefold
+fall against pre-mRNA, and the within-intron reproduction. It is still demonstrable within
+one library, so **no second cell line is invoked**: mismapping is a property of the
+*reference* and of a subfamily's self-similarity, and the only other dataset here had
+unresolved CNV (see the provenance rule). Do not re-litigate the AluYa5 hit on H1 evidence.
 
 ## Recovering the intronic copies: the within-intron control
 
@@ -370,7 +416,8 @@ orientation that is follows from the copy's class, so the label is derived, neve
 TE-dense; otherwise the "TE-free" control would largely be other L1/Alu/SVA and the
 comparison would be TE-vs-TE.
 
-Two within-gene references, and they do different jobs:
+Four within-gene references. The first two are the original ones, and they do different
+jobs:
 
 1. **`z_gene`** — the gene's own TE-free rate. Controls the host completely, but not *where
    in the gene* the copies sit.
@@ -379,11 +426,16 @@ Two within-gene references, and they do different jobs:
    intron rank). Same construction as `enrich_permutation.py`, eligible set narrowed from
    the chromosome to one gene's introns.
 
-```bash
-python src/imargi/within_intron_test.py --shifts 200 --min-ctl 100 --min-mapq 30
-```
+Both are ratios of sums, so neither is matched on per-copy depth. The default run now also
+writes two depth-matched references, **`z_shift_std`** and **`z_free_std`** (see
+"Depth-stratified" below). Those are the ones to quote for direction; the two above remain
+valid for the MAPQ comparison, which rests on `te_frac`. Commands are under "Running it".
 
-### Result: nothing survives either reference
+
+### Result (unstratified references): nothing survives either reference
+
+These are the original two references. With depth matching (next sections) Alu turns
+modestly *more distal* and L1 sits on its reference; neither reference called it.
 
 | | MAPQ≥1 | MAPQ≥30 |
 |---|---|---|
@@ -413,10 +465,13 @@ categories keep 69–83% and the effect vanishes anyway:
 AluSc5 sense retains 83% of its contacts and lands exactly on its control rate. Old L1,
 whose `te_frac` barely moves at all, stays put — the test is stable where mismapping is not
 in play. That is a controlled comparison, not a power artifact. L1PA2 sense is the extreme
-case: the single largest `z_gene` in the whole MAPQ≥1 table, and it evaporates.
+case: the single largest `z_gene` in the whole MAPQ≥1 table, and it evaporates. This use of
+the table rests on `te_frac` itself dropping between thresholds, which does not involve the
+control.
 
-**The dominant signal is negative**, in every family and both orientations — TE intron bases
-are *less* distal than TE-free bases of the same host gene (MAPQ≥30):
+**Unstratified, the dominant signal is negative**, in every family and both orientations — TE
+intron bases are *less* distal than TE-free bases of the same host gene (MAPQ≥30). The
+depth-stratified rerun below shows this was the depth artefact:
 
 | family | orient | n | median z_gene | median (te − ctl) |
 |---|---|---|---|---|
@@ -427,8 +482,62 @@ are *less* distal than TE-free bases of the same host gene (MAPQ≥30):
 | Alu | antisense | 33 | −3.98 | −0.0091 |
 | Alu | sense | 33 | −4.04 | −0.0097 |
 
-Same conclusion as the intergenic tests, now with the host controlled by construction rather
-than by matching: TE-derived RNA is more locally tethered than the sequence around it.
+### Depth-stratified: the negative direction was the depth artefact
+
+**Rerun 2026-12-02 with per-copy depth strata** (`--strata 14`, the default now; tables
+`within_intron_cisdistal[_mapq30]_strat.tsv`). The two references above are ratios of sums:
+`ctl_exp_frac` pools every TE-free host-opposite base of the gene, so one well-transcribed
+antisense element dominates it, while TE copies are individually low-depth. That is the
+structure that produced the withdrawn intergenic result. Two depth-matched references were
+added:
+
+- **`z_shift_std`**: the intron-space shift above (same draws), with each copy, observed or
+  shifted, put in a stratum by its own host-opposite contact count.
+- **`z_free_std`**: the depth-matched counterpart of `z_gene`. Each gene's copies are laid out
+  in the gene's own TE-free intron bases (same lengths) and shifted rigidly there, then
+  stratified the same way.
+
+Pseudo-copies are always drawn inside the copy's own gene. Standardisation cells are
+(host-expression bin × per-copy depth stratum), pooled across genes; the bin is the log2
+density of the gene's TE-free host-opposite contacts per kb. Standardising strictly per gene
+was tried first and failed `--scramble`: most (gene, shift, stratum) cells were empty
+(median fallback 0.58), which flattened the shift-to-shift spread and inflated z both ways.
+
+**Calibration (`--scramble`, 329 categories).** `z_free_std`: 0 more distal, 2 more local at
+q < 0.05. `z_shift_std`: 3 and 4. Median fallback 4%. Median scramble z is slightly negative
+(−0.2 to −0.7), so the references run slightly high. Like the intergenic null, that makes
+"more distal" calls conservative and "more local" calls unreliable at the margin. For
+comparison, the unstratified `z_gene` gives 48 / 124 under the same scramble. It was never
+calibrated by this check, and it isn't now.
+
+| MAPQ ≥ 30, by group | n | median `te_frac` | TE − depth-matched TE-free | median `z_free_std` | more distal / more local (q < 0.05) | `z_gene` more local |
+|---|---|---|---|---|---|---|
+| AluJ / other | 10 | 0.020 | +0.0036 | +5.2 | 6 / 0 | 9 |
+| AluS | 34 | 0.025 | +0.0088 | +7.4 | 29 / 0 | 29 |
+| AluY | 22 | 0.021 | +0.0082 | +1.4 | 6 / 0 | 11 |
+| L1 old | 160 | 0.016 | −0.0009 | −0.3 | 7 / 0 | 125 |
+| L1 mid (L1PB, L1MA) | 39 | 0.014 | −0.0017 | −0.4 | 1 / 0 | 32 |
+| L1 young (L1HS, L1PA) | 35 | 0.016 | +0.0005 | +0.1 | 10 / 0 | 26 |
+| SVA | 6 | 0.010 | −0.0008 | −0.1 | 0 / 0 | 5 |
+
+Over all 306 categories, `z_gene` calls 237 "more local"; the depth-matched references call
+**0** (`z_free_std` 59 more distal, `z_shift_std` 55). At MAPQ ≥ 1 it is the same: 238
+"more local" on `z_gene`, 0 and 2 on the stratified references.
+
+**Stratifying is what moves it.** The length-matched TE-free reference *without* strata
+(`free_raw_mean`) sits at about 0.04–0.05, like `ctl_exp_frac`. With strata it falls to about
+0.010–0.015. The median difference, 0.022, is the whole negative signal. A source's own depth
+drives its cis-distal fraction inside a gene as well as between genes.
+
+So the within-gene result now agrees with the matched intergenic one:
+- **L1 RNA is as distal as TE-free sequence of the same gene and the same depth.** That holds
+  for old, mid and young L1 alike.
+- **Alu is modestly more distal**, and the excess shrinks with MAPQ: AluS +0.0144 → +0.0088,
+  AluY +0.0186 → +0.0082 from MAPQ 1 to 30.
+- **No family is more locally tethered than its host.**
+
+The mismapping use of this table above (AluSc5, L1PA2 collapsing at MAPQ 30) rests on
+`te_frac` itself and is unaffected.
 
 ## Sampling stability: the biorep split is NOT yet run here
 
@@ -514,51 +623,117 @@ python src/hic/fetch_4dn.py get 4DNFIGDJIRV3 --out data/hic   # needs deps-3d (r
 python src/imargi/check_pairs.py            # -> results/imargi/pairs_checks.txt
 python src/imargi/extract_rna_ends.py       # -> data/imargi/
 python src/imargi/extract_contacts.py       # -> data/imargi_contacts/
-python src/imargi/trans_test.py --statistic cisdistal --shifts 1000
-python src/imargi/trans_test.py --statistic distal --shifts 1000 --min-mapq 30
+python src/imargi/trans_test.py --statistic distal --tag _distal       # ~8 min each, one core
+python src/imargi/trans_test.py --statistic distal --min-mapq 30
+python src/imargi/trans_test.py --statistic cisdistal
+python src/imargi/trans_test.py --statistic cisdistal --scramble      # calibration
+python src/imargi/within_intron_test.py --shifts 200 --min-ctl 100                 # ~7 min
 python src/imargi/within_intron_test.py --shifts 200 --min-ctl 100 --min-mapq 30
+python src/imargi/within_intron_test.py --shifts 200 --min-ctl 100 --scramble      # calibration
 python src/imargi/per_copy_targets.py
 ```
 
-Every script now defaults to this dataset, so each runs bare. `--arr`, `--pairs`, `--con`
+Outputs are `trans_test_<class>[_mapqN]_<ig|gw>[_scramble]<tag>_<statistic>.tsv`, with
+matching `tallies_*.npz` (stratified obs / null / reference tallies) and `percopy_*.npz`
+(per-copy observed triples). The four runs above wrote
+`trans_test_intergenic_ig_distal_distal.tsv` (the doubled `_distal` is tag + statistic),
+`trans_test_intergenic_mapq30_ig_distal.tsv`, `trans_test_intergenic_ig_cisdistal.tsv` and
+`trans_test_intergenic_ig_scramble_cisdistal.tsv`.
+
+The tallies are keyed on class, MAPQ, null space, scramble and tag, but **not** on
+statistic. They are statistic-independent by design (strata are cut on all-dclass counts),
+which makes re-reducing free, but it means the MAPQ ≥ 1 `distal` and `cisdistal` runs race
+on the same `.npz` unless one has a `--tag`. That is why the first command carries one.
+
+The first version's tables (`trans_test_intergenic.tsv`, `_mapq30.tsv`, `_cisdistal.tsv`)
+were made with genome-wide shifts, no strata, and GENCODE v47.
+`--null-space genome --gencode data/gencode.v47.primary_assembly.annotation.gtf.gz --tag _repro`
+reproduces them: `null_mean_raw` matches the old `null_mean` to within 0.0007 (median
+3e-6), and `n_contacts` and `stat_frac` match in the median, with a maximum difference of
+0.010. The residue is a few copies whose host class differs between the original
+`te_copy_class.tsv` and a rebuild (one SVA_A copy moves between classes in
+`pairs_checks.txt`).
+
+`within_intron_test.py` writes `within_intron_<stat>[_mapqN]_strat[_scramble]<tag>.tsv` (legacy
+columns plus the stratified references). `--strata 0` writes the original
+`within_intron_<stat>[_mapqN]<tag>.tsv` through the same code with identical draws; with
+`--gencode data/gencode.v47.primary_assembly.annotation.gtf.gz` it reproduces the committed
+tables. `z_gene` and `n_contacts` match in the median; `z_shift` differs by Monte Carlo noise,
+because a few copies changed class, which desynchronises the RNG stream.
+
+Every script defaults to this dataset, so each runs bare. `--arr`, `--pairs`, `--con`
 and `--tag` exist for biorep splits; `--pairs` is read for its `#chromsize` header only,
 which the toroidal shift depends on, so it must match whatever `--arr` was built from.
 
-**There is no `--out`, so a run always overwrites the canonical table.** Do not
-"smoke-test" with a reduced `--shifts` against the default paths — it silently replaces a
-1000-shift null with a 25-shift one, leaving the observed columns right and the inference
-wrong. Also note the tallies filename is keyed on class + MAPQ + tag but **not** on
-statistic (they are statistic-independent by design, which is what makes re-reducing free),
-so two *concurrent* runs differing only in `--statistic` race on the same `.npz` — give one
-a distinct `--tag`.
+**There is no `--out`, so a run always overwrites its table.** Do not "smoke-test" with a
+reduced `--shifts` against the default paths — it silently replaces a 1000-shift null with
+a 25-shift one, leaving the observed columns right and the inference wrong.
 
 ## The references, and why both
 
 ### An abundance effect large enough to swamp everything
 
-The pre-mRNA baseline's distal fraction rises monotonically with contact count, from
-**0.195 in the lowest decile to 0.817 in the highest** — a 4× range (on the cis-restricted
+The pre-mRNA distal fraction rises monotonically with contact count, from **0.195 in the
+lowest per-gene decile to 0.817 in the highest** — a 4× range (on the cis-restricted
 statistic, 0.074 → 0.421, a 6× range). Highly transcribed genes are the distal-heavy ones,
-not the noise-dominated low-abundance ones. Any unstratified comparison of distal fractions
-here measures expression level and nothing else. Every comparison above is decile-matched.
+not the noise-dominated low-abundance ones. Any comparison of distal fractions not matched
+on per-source depth measures expression level and nothing else.
 
-## Not yet the test (superseded -- kept for the reasoning)
+**The first version matched on it the wrong way, twice.** The pre-mRNA lookup chose a
+per-*gene* decile from a category's *total* contacts summed over all its copies, so a
+category of 30,000 copies at about 3 contacts each was compared with the most heavily
+transcribed genes: 95 of 337 `distal` rows were matched to the top decile, although
+categories average only 2.6–11 contacts per copy (10th–90th percentile). The shift null had
+the same flaw in another form. Shifted genome-wide, about half the copies landed in gene
+bodies, and a contact-weighted ratio of sums is dominated by the few positions with many
+contacts, so it sat at about 0.67 for every category.
 
-The DNA-end distance split in `pairs_checks.txt` is descriptive only. **A high trans
-fraction is also what noise looks like** — ambient and random ligations are
-trans-dominated, so the low-abundance antisense channel having more trans contacts may
-only mean a worse signal-to-noise ratio. Nothing can be concluded without:
+Both references are now matched **per source**. Each copy, each shifted position and each
+pre-mRNA window is binned by its own contact count, and the category is compared stratum by
+stratum.
 
-1. a **pre-mRNA baseline** — protein-coding nascent RNA, which is strongly cis-tethered
-   and defines what "locally acting" looks like in this library, and
-2. the **rigid toroidal shift null** used in `enrich_permutation.py` and
-   `te_tss_contacts.py`, preserving copy spacing.
+### Why two references
 
-Restrict to `intergenic` copies from `08_partition_copies.py` before any of it; copies
-inside genes inherit the host's contact profile.
+They answer different questions:
 
-One internal consistency check already passes: **L1 sense is the most cis-proximal
-category (45.1%)** of any measured, which is what host pre-mRNA passengers predict, and
-**SVA antisense is the least (25.6%)** — the same ordering the tests above recover from a
-different statistic. Both come from this dataset, so the check is genuinely internal.
-(`src/chrrna` reported a compatible L1-sense result in K562; noted, not counted.)
+- **The matched shift null** asks: is this RNA more distal than RNA from intergenic
+  positions of the same depth? Yes, for every family.
+- **The matched pre-mRNA** asks: is it more distal than a real nascent transcript of the
+  same depth? No, beyond ambiguous alignments.
+
+An architectural RNA has to clear the second. Read on the shift null alone, every TE family
+would look like a positive.
+
+## Superseded: the first version's result (kept for the reasoning)
+
+The first version ran the same statistics against the genome-wide, unstratified null and
+the decile-matched pre-mRNA baseline. It found every category at or below its null — 334 of
+337 on `distal` (maximum z +2.99, AluYa5 sense), 330 of 331 on `cisdistal` (maximum z
++0.03) — and concluded that "TE-derived RNA is systematically more locally tethered than
+its position predicts", most extremely L1 sense:
+
+| family | orient | `distal`: obs − pre-mRNA / obs − null | `cisdistal`: obs − pre-mRNA / obs − null |
+|---|---|---|---|
+| SVA | antisense | −0.023 / −0.155 | −0.091 / −0.108 |
+| SVA | sense | −0.275 / −0.366 | −0.159 / −0.167 |
+| Alu | antisense | −0.313 / −0.279 | −0.256 / −0.150 |
+| Alu | sense | −0.288 / −0.268 | −0.262 / −0.155 |
+| L1 | antisense | −0.401 / −0.343 | −0.314 / −0.154 |
+| L1 | sense | −0.472 / −0.418 | −0.344 / −0.175 |
+
+**Why it read that way.** The observed fractions (median 0.317) sit in the range of the
+lowest pre-mRNA deciles (0.195–0.35), while the null sat at 0.668 for every category.
+Low per-copy depth alone predicts "below the null" everywhere, which is exactly what the
+table shows. The ordering inside it (L1 sense lowest, SVA antisense highest) is the one
+part that survives into the matched result.
+
+The same section also used the pre-mRNA-vs-null gap to argue that "SVA copies sit in
+places where RNA is generally distal". That reasoning stands in principle: position
+matching is what separates "the RNA acts at a distance" from "the copy sits somewhere RNA
+is generally distal". It was applied to a null that was not matched on depth.
+
+An internal descriptive check from before any test still holds, and agrees with the
+matched result's ordering: **L1 sense is the most cis-proximal category (45.1%)** of any
+measured, which is what host pre-mRNA passengers predict, and **SVA antisense is the least
+(25.6%)**. Both come from this dataset. (`src/chrrna` reported a compatible L1-sense result
+in K562; noted, not counted.)

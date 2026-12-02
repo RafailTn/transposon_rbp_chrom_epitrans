@@ -18,7 +18,7 @@ THE TWO CONFOUNDS, AND WHICH CONTROL KILLS WHICH
 THE NULL (--null-mode relocate, the default)
 One rigid toroidal offset per (chromosome, replicate) is added to the TE anchors,
 moving the whole set as a unit so spacings between copies -- the clustering --
-survive. Same construction as EligibleSpace.shift in src/enrich_permutation.py; if
+survive. Same construction as Eligible.shift in src/enrich_permutation.py; if
 you change the reasoning in one, revisit the other.
 
 The relocated anchors are then RE-PAIRED against the real TSS near their new
@@ -174,7 +174,7 @@ def shift_anchors(te, clr, rng):
     """One rigid toroidal offset per chromosome applied to the TE anchors only.
 
     Pure modular wrap, so nothing is dropped and pairwise spacings between TE
-    copies survive exactly -- the same construction as EligibleSpace.shift in
+    copies survive exactly -- the same construction as Eligible.shift in
     src/enrich_permutation.py.
 
     The relocated anchors are then RE-PAIRED against the real TSS near their new

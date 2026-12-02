@@ -118,7 +118,21 @@ q -- 195 of them sense-strand L1.
 
 Quote fold_perm next to q_perm; fold_pooled belongs next to q_hyper.
 
+--all-tests: FDR WITHOUT SELECTING ON THE SAME DATA. The default mode permutes
+only the hits the hypergeometric screen flagged and runs BH within that set.
+Selecting hypotheses on the data and then applying BH to the survivors does not
+control FDR over what was tested: a true null that cleared the screen did so
+because its observed count was high, which is the same statistic p_perm then
+ranks, so its p_perm is biased low. --all-tests permutes EVERY (RBP, category)
+with at least one observed locus, for every RBP in the cell, and runs BH over
+all rows of the cell (zero-locus categories enter as p = 1, as they did in the
+screen's own BH). It costs little: count_A already returns all NCAT categories
+per permutation, and an RBP with nothing real stops early under H_STOP. Writes
+rbp_te_enrichment_permutation_alltests{,_significant}.tsv; the default outputs
+are untouched, and the default path is unchanged so they still reproduce.
+
 Usage: python enrich_permutation.py [data_dir] [results_dir] [--eligible BED] [--pmax N]
+                                    [--all-tests]
 """
 import numpy as np, pickle, os, sys, csv, glob, time, zlib
 from collections import defaultdict
@@ -147,6 +161,9 @@ def take_flag(name, default=None):
 
 
 ELIGIBLE_BED = take_flag("--eligible")                # optional external region set
+ALL_TESTS = "--all-tests" in ARGV                       # FDR over every test, not the screen
+if ALL_TESTS:
+    ARGV.remove("--all-tests")
 # Default P_MAX clears within-cell BH at the floor: 1/(P+1) < 0.05 / max-candidates.
 # The largest candidate set here is HepG2's 1,037, so P must exceed ~20,740; 25000
 # gives margin and resolves p to ~4e-5. Re-derive this if the peak set changes --
@@ -330,16 +347,26 @@ def count_A(TE, gchrom, gstart, width, strand, permid, B):
     return A.reshape(B, NCAT)
 
 
-# ---- candidates: every hit the hypergeometric screen flagged
+# ---- candidates: every hit the hypergeometric screen flagged (default), or
+# every row of every per-cell stranded table (--all-tests)
 cand = defaultdict(list)     # (cell, rbp) -> [(cat, row_dict), ...]
-with open(SIG) as fh:
-    for r in csv.DictReader(fh, delimiter="\t"):
-        cat = SID[r["subfamily"]] * 2 + (0 if r["orientation"] == "sense" else 1)
-        cand[(r["cell_line"], r["rbp"])].append((cat, r))
+if ALL_TESTS:
+    SRC = sorted(f for f in glob.glob(f"{RESULTS}/rbp_te_enrichment_stranded_*.tsv")
+                 if not f.endswith("_significant.tsv"))
+    if not SRC:
+        sys.exit(f"--all-tests needs rbp_te_enrichment_stranded_<CELL>.tsv in {RESULTS}; "
+                 "run enrich_stranded.py first")
+else:
+    SRC = [SIG]
+for path in SRC:
+    with open(path) as fh:
+        for r in csv.DictReader(fh, delimiter="\t"):
+            cat = SID[r["subfamily"]] * 2 + (0 if r["orientation"] == "sense" else 1)
+            cand[(r["cell_line"], r["rbp"])].append((cat, r))
 cells = sorted({c for c, _ in cand})
 n_cand_total = sum(len(v) for v in cand.values())
-print(f"{n_cand_total} hypergeometric hits to defend, across {len(cand)} (cell, RBP) pairs, "
-      f"{len(cells)} cell lines; P_MAX={P_MAX}", flush=True)
+print(f"{n_cand_total} {'tests (all categories)' if ALL_TESTS else 'hypergeometric hits to defend'}, "
+      f"across {len(cand)} (cell, RBP) pairs, {len(cells)} cell lines; P_MAX={P_MAX}", flush=True)
 
 out_rows = []
 checked_shift = False
@@ -410,24 +437,33 @@ for cell in cells:
                 print(f"  !! observed mismatch {rbp} {cell} cat {c}: "
                       f"{A_obs[c]} vs table {row['loci_in_cat']}", file=sys.stderr)
 
-        exceed = {c: 0 for c in cats}
-        null_sum = {c: 0 for c in cats}     # running sum of null loci, for the perm fold
+        # Categories actually permuted. Default: the screened candidates, exactly
+        # as before. --all-tests: every category with an observed locus; a
+        # zero-locus category has p = 1 by construction (null >= 0 always).
+        tested = sorted({c for c in cats if A_obs[c] >= 1}) if ALL_TESTS else cats
+        tc = np.asarray(tested, np.int64)
+        exceed = np.zeros(NCAT, np.int64)
+        null_sum = np.zeros(NCAT, np.int64)   # running sum of null loci, for the perm fold
         done = 0
         B = max(1, CHUNK_CELLS // max(n, 1))
         rng = np.random.default_rng(_seed(SEED, cell, rbp))
-        while done < P_MAX and any(exceed[c] < H_STOP for c in cats):
+        while done < P_MAX and tc.size and (exceed[tc] < H_STOP).any():
             b = min(B, P_MAX - done)
             gchrom, gstart = elig.shift(rng, flat_starts, b)   # rigid circular shift
             permid = np.repeat(np.arange(b, dtype=np.int64), n)
             widths = np.tile(w_e, b)
             strands = np.tile(sd_e, b)
             A = count_A(TE, gchrom, gstart, widths, strands, permid, b)
-            for c in cats:
-                exceed[c] += int((A[:, c] >= A_obs[c]).sum())
-                null_sum[c] += int(A[:, c].sum())
+            exceed[tc] += (A[:, tc] >= A_obs[tc]).sum(axis=0)
+            null_sum[tc] += A[:, tc].sum(axis=0)
             done += b
 
+        tested_set = set(tested)
         for c, row in cand[(cell, rbp)]:
+            if c not in tested_set or done == 0:
+                out_rows.append({**row, "obs_loci": int(A_obs[c]), "n_perm": 0, "exceed": 0,
+                                 "p_perm": 1.0, "exp_loci_perm": "nan", "fold_perm": "nan"})
+                continue
             p = (exceed[c] + 1) / (done + 1)
             # Effect size against the SAME null the q-value comes from. Sequential
             # stopping shares one `done` across an RBP's categories, so this mean is
@@ -435,7 +471,7 @@ for cell in cells:
             exp = null_sum[c] / done
             fperm = (A_obs[c] / exp) if exp > 0 else float("inf")
             out_rows.append({**row, "obs_loci": int(A_obs[c]), "n_perm": done,
-                             "exceed": exceed[c], "p_perm": p,
+                             "exceed": int(exceed[c]), "p_perm": p,
                              "exp_loci_perm": f"{exp:.4f}", "fold_perm": f"{fperm:.4f}"})
     print(f"{cell}: {len(cand_rbps)} RBPs, {sum(1 for k in cand if k[0]==cell)} hits "
           f"defended  [{time.time()-t0:.0f}s]", flush=True)
@@ -455,18 +491,30 @@ COLS = ["cell_line", "rbp", "element", "subfamily", "orientation", "obs_loci",
         "q_BH", "n_perm", "exceed", "p_perm", "q_perm"]
 HDRMAP = {"q_BH": "q_hyper",                           # rename for clarity in output
           "fold_enrichment": "fold_pooled"}            # the screen's fold, vs other RBPs
-with open(f"{RESULTS}/rbp_te_enrichment_permutation.tsv", "w") as fh:
+STEM = f"{RESULTS}/rbp_te_enrichment_permutation{'_alltests' if ALL_TESTS else ''}"
+with open(f"{STEM}.tsv", "w") as fh:
     fh.write("\t".join(HDRMAP.get(c, c) for c in COLS) + "\n")
     for r in out_rows:
         fh.write("\t".join(_fmt(r[c]) for c in COLS) + "\n")
 
 sig = [r for r in out_rows if r["q_perm"] < QCUT]
-with open(f"{RESULTS}/rbp_te_enrichment_permutation_significant.tsv", "w") as fh:
+with open(f"{STEM}_significant.tsv", "w") as fh:
     fh.write("\t".join(HDRMAP.get(c, c) for c in COLS) + "\n")
     for r in sig:
         fh.write("\t".join(_fmt(r[c]) for c in COLS) + "\n")
 
 ns = sum(1 for r in sig if r["orientation"] == "sense")
-print(f"\n{len(sig)} / {len(out_rows)} hypergeometric hits survive the permutation null "
-      f"at q < {QCUT}  ({ns} sense / {len(sig)-ns} antisense)")
-print(f"wrote {RESULTS}/rbp_te_enrichment_permutation.tsv (+ _significant.tsv)")
+if ALL_TESTS:
+    def _screened(r):
+        f = float(r["fold_enrichment"])
+        return float(r["q_BH"]) < QCUT and np.isfinite(f) and f > 1
+    n_tested = sum(1 for r in out_rows if r["n_perm"] > 0)
+    in_screen = sum(1 for r in sig if _screened(r))
+    print(f"\n{len(sig)} / {len(out_rows)} tests significant at q_perm < {QCUT} with BH over "
+          f"all of them ({n_tested} permuted)  ({ns} sense / {len(sig)-ns} antisense)")
+    print(f"  {in_screen} of those passed the hypergeometric screen; "
+          f"{len(sig) - in_screen} did not (the screen would have missed them)")
+else:
+    print(f"\n{len(sig)} / {len(out_rows)} hypergeometric hits survive the permutation null "
+          f"at q < {QCUT}  ({ns} sense / {len(sig)-ns} antisense)")
+print(f"wrote {STEM}.tsv (+ _significant.tsv)")

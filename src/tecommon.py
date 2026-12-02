@@ -43,3 +43,32 @@ def bh(p):
     q = np.empty(n)
     q[o] = np.minimum.accumulate((p[o] * n / np.arange(1, n + 1))[::-1])[::-1]
     return np.clip(q, 0, 1)
+
+
+def overlap_pairs(ix, ps, pe):
+    """Peak x TE-copy overlaps on one chromosome -> (pid, flat) index pairs.
+
+    ix is one chromosome of the TE index (starts/ends sorted by start, maxlen);
+    ps/pe are that chromosome's peak starts/ends, 0-based half-open. Returns the
+    peak index and TE-copy index of every overlapping pair.
+
+    This is the same window/searchsorted idiom written out in
+    enrich_stranded.peaks_per_cat, enrich_permutation.count_A and
+    report_loci_per_cell.loci_hit. Those three are deliberately left as they are,
+    so results/eclip/ stays byte-reproducible; NEW code should call this instead
+    of writing a fifth copy, and must keep a brute-force check against it
+    (enrich_host_context.py does).
+    """
+    ts, te, L = ix["starts"], ix["ends"], ix["maxlen"]
+    hi = np.searchsorted(ts, pe, side="left")
+    lo = np.searchsorted(ts, ps - L, side="left")
+    cnt = hi - lo
+    tot = int(cnt.sum())
+    if tot == 0:
+        z = np.empty(0, np.int64)
+        return z, z
+    pid = np.repeat(np.arange(len(ps), dtype=np.int64), cnt)
+    flat = np.repeat(lo, cnt) + (np.arange(tot, dtype=np.int64)
+                                 - np.repeat(np.cumsum(cnt) - cnt, cnt))
+    keep = (te[flat] > ps[pid]) & (ts[flat] < pe[pid])
+    return pid[keep], flat[keep]

@@ -1,8 +1,9 @@
 # m6A on TE nascent transcripts (MINT-Seq, K562, hg19)
 
-Which L1/Alu/SVA subfamilies carry more m6A on their **nascent** transcripts than the
-transcriptome average, per strand orientation. Independent of the eCLIP tree: different
-assembly (hg19), different assay, different statistics. Nothing here reads `cache/te_index.pkl`.
+Which L1/Alu/SVA subfamilies carry more m6A on their **nascent** transcripts than other
+transcribed TE copies of the same orientation (the background is the other qualifying TE
+copies, not the whole nascent transcriptome), per strand orientation. Independent of the
+eCLIP tree: different assembly (hg19), different assay, different statistics. Nothing here reads `cache/te_index.pkl`.
 
 ## Why hg19 and not liftOver
 
@@ -42,6 +43,25 @@ python src/mintseq/plot_m6a.py           # -> results/mintseq/te_m6a_enrichment.
 python src/mintseq/diagnostics_m6a.py    # confounder checks, prints only
 python src/mintseq/diagnostics_length.py # age-vs-length deconfounding, prints only
 ```
+
+Host-context split (see "Host context" below). GENCODE v19 is the last hg19 release, so no
+liftOver is involved:
+
+```bash
+python src/mintseq/make_hg19_key.py      # -> data/mintseq/te_copy_key_hg19.tsv
+python src/chrrna/08_partition_copies.py data/gencode.v19.annotation.gtf.gz \
+    data/mintseq/te_copy_key_hg19.tsv data/mintseq/te_copy_class_hg19.tsv
+python src/mintseq/enrich_m6a.py --keep intergenic       # -> te_m6a_enrichment_intergenic*.tsv
+python src/mintseq/enrich_m6a.py --keep intronic_anti    # likewise _intronic_anti, _intronic_sense
+```
+
+`--keep` restricts both the tested category and its background to the class. The input-density
+floor is still computed over all copies, so it is the same in every run.
+
+**Reproduced 2026-12-02 from a fresh download** (GEO bigWigs and UCSC hg19 `rmsk`; checksums in
+`data/SOURCES.tsv`): 2,144,124 canonical copies, and `te_copy_signal.tsv.gz` and
+the default `te_m6a_enrichment{,_significant}.tsv` identical to the committed ones (the signal
+table's gzip header timestamp differs, its content does not). `quantify_m6a.py` took 14 min there.
 
 ## Decisions that were expensive to make
 
@@ -84,13 +104,76 @@ not the explanation:
   +2.2 in every quintile — that is the known L1 5'UTR m6A cluster, which only full-length copies
   retain.
 
+## Host context: the young-L1 result holds, the SVA-antisense one shrinks
+
+For an intronic copy, one of its two strand channels is host pre-mRNA: the sense channel of an
+`intronic_sense` copy, and the **antisense** channel of an `intronic_anti` copy. In that channel
+the ratio measures host pre-mRNA methylation, not the TE's own transcript. Intronic copies lean
+antisense to their host, so an "antisense is not depleted" result could be host pre-mRNA.
+`intergenic` copies have no host on either strand.
+
+Copies (all classes, before the input floor): intergenic 920,176, intronic_anti 597,542,
+intronic_sense 419,708, ambiguous 59,237, exonic 34,016.
+
+**The background separates two effects.** Background median log2 IP/input per class:
+
+| class | sense channel | antisense channel |
+|---|---|---|
+| all copies | −0.33 | −1.76 |
+| intergenic (no host) | −1.03 | −1.81 |
+| intronic_sense (sense channel = host pre-mRNA) | **−0.02** | −1.79 |
+| intronic_anti (antisense channel = host pre-mRNA) | −1.78 | **−1.72** |
+
+- **Host pre-mRNA lifts the sense channel.** It is near zero where it is the host transcript,
+  −1.03 without a host. On intergenic copies the sense/antisense gap is 0.78, against 1.43
+  over all copies, so about half of the all-copies gap is host pre-mRNA.
+- **Host pre-mRNA does not lift the antisense channel.** In intronic_anti copies that channel is
+  a real, transcribed host pre-mRNA, and it still sits at −1.72, against −1.81 with no host. So
+  antisense TE sequence is m6A-depleted even inside a genuine transcript. That argues against
+  "the IP does not retain the mostly-spurious antisense signal" (see Traps) as the main reason
+  for antisense depletion. Sequence composition fits better: m6A needs the A of its DRACH motif,
+  and the antisense strands of Alu and L1 are A-poor and U-rich. No motif counts were made here,
+  so treat that as the likely mechanism, not a measured one.
+
+**Young L1 sense survives everywhere.** On intergenic copies L1PA2 sense is median log2 +2.18
+(delta +3.21, q 1.7e-69), L1PA3 +1.95, L1HS +2.03, L1PA6 +2.04 — the same subfamilies and
+magnitudes as the all-copies table. It also tops the intronic_anti table, where the sense channel
+runs against the host and so cannot be host pre-mRNA. Together with the full-length vs truncated
+split, this is the defended result of the stage.
+
+**SVA antisense is still the least depleted antisense class, but it is depleted:**
+
+| | SVA antisense median log2 (median of subfamilies) | per subfamily | background |
+|---|---|---|---|
+| all copies | −0.14 | A −0.07, B +0.00, C −0.08, D −0.21, E −1.05, F −1.37 | −1.76 |
+| **intergenic** | **−0.57** | A −0.57, B −0.56, C −0.09, D −0.67, F −1.64 | −1.81 |
+| intronic_anti (antisense = host) | −0.00 | A +0.19, B +0.11, C +0.10, D −0.10, E −0.43, F −1.28 | −1.72 |
+
+On intergenic copies every SVA antisense subfamily except SVA_F is still well above the
+antisense background (delta +1.1 to +1.7, q ≤ 3e-4; SVA_F +0.17, q 0.04). So the class-level
+statement survives: SVA antisense is the least m6A-depleted antisense class. The absolute
+statement "not depleted" does not. The all-copies −0.14 is a mixture of intergenic copies at
+−0.57 and intronic_anti copies near 0. In the intronic_anti copies the antisense channel is host
+pre-mRNA.
+
+That host lift is specific to SVA. Inside host pre-mRNA, SVA antisense rises by about 0.57 over
+intergenic; the antisense background rises by 0.09. So SVA antisense sequence is methylated like
+an ordinary transcript when it is part of one, which Alu and L1 antisense sequence is not. Why is
+untested. `src/imargi/README.md` cites this result as motivation; it is weaker motivation than it
+first appeared.
+
 ## Traps
 
 - **Antisense deltas are relative to a strongly depleted baseline.** The antisense background median
   log2fc is -1.76 (the IP does not retain the mostly-spurious antisense signal in the input), vs
   -0.33 sense. So SVA_B antisense at delta +1.76 has an *absolute* log2fc of ~0.005: it is
   "not depleted", not "actively enriched". Quote `median_log2fc` alongside `delta_vs_bg` for
-  anything antisense, or the direction will be overstated.
+  anything antisense, or the direction will be overstated. And on intergenic copies it is not
+  even that: SVA_B antisense there is −0.56 (see "Host context"). The host-context split also
+  questions the "mostly-spurious" reading: antisense channels that are real host pre-mRNA still
+  sit at −1.72.
+- **The all-copies table mixes host pre-mRNA into one channel of every intronic copy.** Quote
+  `te_m6a_enrichment_intergenic.tsv` for any claim about a TE's own transcript.
 - Mappability suppresses young subfamilies under unique alignment, same as the eCLIP tree. Here it
   works *against* the reported result rather than for it, so the L1 finding is conservative — but
   absence of a hit on a young subfamily is still not evidence of absence.

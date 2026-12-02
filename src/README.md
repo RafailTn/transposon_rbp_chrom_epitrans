@@ -4,10 +4,20 @@ Tests whether each RBP's **observed eCLIP binding sites** are over-represented o
 each L1 / Alu / SVA subfamily, per cell line, strand-aware and counting each TE
 copy once (not once per overlapping peak).
 
-Significance is two-stage: a fast hypergeometric **screen** (`enrich_stranded.py`)
-proposes hits, and a circular-shift permutation null (`enrich_permutation.py`)
-defends them. The permutation q-value is the claim; the hypergeometric one is the
-filter that keeps the permutation affordable.
+Significance comes from a circular-shift permutation null (`enrich_permutation.py`).
+The permutation q-value is the claim. By default only the hits of a fast
+hypergeometric **screen** (`enrich_stranded.py`) are permuted, and BH runs within
+that screened set. That selects hypotheses on the same data the FDR is then computed
+over, so it does not control FDR. **`enrich_permutation.py --all-tests` permutes every
+category and runs BH over all of them; its table is the FDR-controlled claim.** The
+default run is kept because it is byte-reproducible against the committed tables and
+everything downstream still reads it. See "FDR over all tests" below.
+
+**What these peaks can see.** The PrismNet eCLIP peaks are 99.9% inside a GENCODE gene
+on the same strand (0.08% outside any gene), in the raw downloads as well as after prep.
+So this stage only sees TE sequence inside annotated transcripts. An "antisense TE" hit is
+a host transcript carrying an inverted copy, not an antisense TE transcript. See "Host
+context" below.
 
 ## Pipeline
 
@@ -35,6 +45,17 @@ python src/report_loci_per_cell.py             # -> distinct_loci_per_cell.tsv
 python src/plot_enrichment.py                  # -> top_enrichments.{png,pdf}
 python src/plot_across_cell_lines.py           # -> top_hits_across_cell_lines.{png,pdf}
 ```
+
+Two opt-in steps are not in `run.sh`:
+
+```bash
+python src/enrich_permutation.py --all-tests   # -> rbp_te_enrichment_permutation_alltests*.tsv  (~2 h)
+python src/enrich_host_context.py              # -> host_context_*.tsv, orientation_asymmetry.tsv (~min)
+```
+
+`enrich_host_context.py` needs `data/chrrna/te_copy_key.tsv` and `te_copy_class.tsv`,
+built by `src/chrrna/make_saf.py` and `08_partition_copies.py`. `--hits TSV` annotates a
+different hit table (the default is the screened permutation table).
 
 All of them still take optional positional dirs (`data_dir`, `results_dir`), so a
 scratch run is `python src/enrich_stranded.py data/eclip /tmp/out`.
@@ -105,23 +126,36 @@ peaks; `n_peaks_rbp`/`n_peaks_bg` stay peak counts (see the counting note below)
 - `rbp_te_enrichment_stranded_significant.tsv` — the hypergeometric screen's hits
 - `rbp_te_enrichment_permutation.tsv` — every screened hit re-tested against the shift null, with `p_perm` / `q_perm` alongside the original `q_hyper`
 - `rbp_te_enrichment_permutation_significant.tsv` — those surviving at `q_perm < 0.05`
+- `rbp_te_enrichment_permutation_alltests{,_significant}.tsv` — `--all-tests`: every
+  (RBP, subfamily, orientation) row, BH over all of them; **the FDR-controlled claim**
+- `host_context_counts_<CELL>.tsv` — every RBP's distinct loci per category, split by
+  host-gene class
+- `host_context_hits.tsv` — the screened-and-defended hits with their host-class split
+- `orientation_asymmetry.tsv` — the orientation test on host-strand intronic loci
 - `distinct_loci_per_cell.tsv` — distinct TE copies driving the hits, per cell
 - `top_enrichments.{png,pdf}` — top 15 robust hits per orientation
 - `top_hits_across_cell_lines.{png,pdf}` — replication heatmap
 
-**2,063 screened → 1,794 defended** (461 sense / 1,333 antisense), from 1,037
-HepG2 and 1,026 K562 candidates. `report_loci_per_cell.py` and both plot scripts
-key off the *permutation-significant* table, so everything downstream shows the
-defended hits. The screened table is only an intermediate: the input
-`enrich_permutation.py` consumes.
+**Screened run: 2,063 screened → 1,794 defended** (461 sense / 1,333 antisense), from
+1,037 HepG2 and 1,026 K562 candidates. **All-tests run: 1,274 of 77,958 significant**
+(229 sense / 1,045 antisense; 672 HepG2, 602 K562), or **1,089 with `obs_loci >= 10`**,
+against 1,297 such rows in the screened run. `report_loci_per_cell.py` and both plot
+scripts still key off the screened run's significant table, so the downstream tables and
+figures show the 1,794, including the 524 that do not survive all-tests BH.
 
-Headline hits, all `loci >= 10`:
+Headline hits, all `loci >= 10`, all significant in both runs:
 
-- `HNRNPC` antisense Alu — AluSg7 74.0x in K562 (q_perm 9.9e-05), median fold 109.4
-  across both cell lines, replicates 2/2. HNRNPC owns 11 of the top 12 antisense rows.
-- `EXOSC5` antisense L1PB1 — median fold 50.3, replicates 2/2.
-- `KHDRBS1` sense L1MEi — 27.9x in K562, the top sense hit.
-- `PRPF4` antisense SVA_D — median fold 16.8, but replicates only 1/2.
+- `HNRNPC` antisense Alu — AluSg7 74.0x in K562 (q_perm 9.9e-05 screened, 0.0041
+  all-tests), median fold 109.4 across both cell lines, replicates 2/2. HNRNPC owns 11 of
+  the top 12 antisense rows.
+- `EXOSC5` antisense L1PB1 — median fold 50.3, replicates 2/2 (all-tests q 0.0041 K562,
+  0.0054 HepG2).
+- `KHDRBS1` sense L1MEi — 27.9x in K562, the top sense hit (all-tests q 0.0041).
+- `PRPF4` antisense SVA_D — median fold 16.8, but replicates only 1/2 (all-tests q 0.0030
+  HepG2).
+
+The all-tests q-values sit at 0.003–0.005 because these hits tie on the p-floor
+(see the budget note under "FDR over all tests").
 
 ## Decisions worth knowing
 
@@ -219,6 +253,37 @@ coincidence is most common (L1 is long, so an intronic peak cluster lands on one
 by chance far more easily than on a 300 bp Alu). The antisense signal, which is
 the biologically interesting one here, is essentially untouched by the null.
 
+**FDR over all tests, and what it costs the screened set.** A true null that clears
+the screen did so because its observed count was high, which is the same statistic
+`p_perm` then ranks. So BH within the 2,063 screened hits overstates significance at
+the margin. `--all-tests` instead permutes every (RBP, category) with at least one
+observed locus (13,037 of 77,958; zero-locus categories enter BH at p = 1, as in the
+screen) and runs BH over all 77,958 rows per cell. Against the screened run:
+
+| | screened run | all-tests | kept | lost | new |
+|---|---|---|---|---|---|
+| HepG2 | 893 | 672 | 669 | 224 | 3 |
+| K562 | 901 | 602 | 601 | 300 | 1 |
+| with `obs_loci >= 10` | 1,297 | 1,089 | 1,089 | 208 | 0 |
+
+- **The losses are the margin.** The 524 lost hits had a median screened `q_perm` of
+  0.0071, against 9.9e-05 for the kept ones. 316 of them have fewer than 10 loci.
+  Sense L1 loses the largest share (171 of 314 sense-L1 hits; 135 of the 167 with
+  under 10 loci).
+- **The screen misses almost nothing.** Four hits are new, all on 3–4 loci.
+- **The loss is not an artefact of the large denominator.** Restricting BH with a
+  filter that does not look at the RBP's own count (`pooled_loci_in_cat` ≥ 5, 10 or
+  20) gives 1,268–1,303 hits, not 1,794. (BH over only the 13,037 permuted rows gives
+  1,607, but that filter looks at the RBP's own count and is not valid.)
+
+**Budget under `--all-tests`.** The p-floor rule below is *not* met outright: against
+42,456 K562 tests, `1/25001 * 42456 = 1.7`. BH still clears because 413 (K562) and
+482 (HepG2) tests tie at the floor, which puts the floor's q at 0.0041 / 0.0030. That
+costs resolution, not error control: the +1 permutation p-value is conservative, so BH
+remains valid. But the strongest hits cannot be ranked against each other in that
+table. Rank them by `fold_perm` with `obs_loci >= 10`, or by the screened run's
+`q_perm`.
+
 **`fold_perm` is SMALLER than `fold_pooled`.** Median ratio 0.64 overall (HepG2
 0.75, K562 0.55) — that is, `exp_loci_perm` sits *above* the hypergeometric's
 expectation, so the fold measured against it comes out lower. Two properties of
@@ -248,9 +313,12 @@ annotation and has not been repeated since the switch to the UCSC `rmsk` dump;
 the 25000 run on the current annotation gives 1,794. The conclusion — the budget
 sharpens `fold_perm` far more than it moves the verdict — is unaffected.)
 
-Two knobs keep it affordable: only screened hits are permuted, and sequential
-stopping (Besag & Clifford 1991) abandons a category once it has accumulated 25
-exceedances. The run is seeded per (cell, RBP) and reproduces exactly; a rerun that
+Two knobs keep it affordable: by default only screened hits are permuted, and
+sequential stopping (Besag & Clifford 1991) abandons a category once it has
+accumulated 25 exceedances. With `--all-tests` every category with a locus is
+permuted. That costs little per permutation, because `count_A` already counts all
+categories, but RBPs with nothing real now also run until H_STOP: about 2 h instead of
+1 h for the two cell lines. The run is seeded per (cell, RBP) and reproduces exactly; a rerun that
 disagrees means the script changed, not that the null is noisy.
 
 **The shift null has a known, deliberate, conservative bias.** Shifted peaks
@@ -270,7 +338,9 @@ HNRNPM (170), SUGP2 and EXOSC5 (117), PTBP1 (115), KHSRP (100), QKI (94) and
 HNRNPC (71). Those are polypyrimidine-tract and intronic binders, and antisense Alu
 is poly-U rich; HNRNPC's antisense Alu signal matches Zarnack et al. 2013 and is the
 biological positive control. Collapsing strands would average this against sense
-noise.
+noise. In this peak set "antisense" means a host transcript running through an
+inverted copy, not an antisense TE transcript; see "Host context" below. Under
+`--all-tests` the split is 229 sense / 1,045 antisense of 1,274.
 
 **Counting is per TE copy, not per peak.** A category count could be "overlapping
 peaks" or "distinct TE copies touched". Counting peaks lets *one* heavily-tiled
@@ -321,7 +391,8 @@ fold" table as a within-cell statement.
 
 **Distinct copies per cell.** `report_loci_per_cell.py` unions the real copy
 identities across a cell's permutation-significant hits (not `sum(obs_loci)`, which
-would double-count a copy bound by two RBPs):
+would double-count a copy bound by two RBPs). These are the screened run's 1,794 hits;
+it has not been rerun on the all-tests table:
 
 | cell | RBPs | hits | distinct loci | Alu | L1 | SVA |
 |---|---|---|---|---|---|---|
@@ -335,6 +406,56 @@ background rate is zero). Both must be special-cased: every `lo <= nan < hi` tes
 False, so a naive binning loop falls through to the last bin and paints "no data" as
 "maximally enriched". `plot_across_cell_lines.py` renders NaN as a neutral `n/a`
 cell.
+
+## Host context: what "antisense" means in this peak set
+
+`enrich_host_context.py` joins every indexed copy to its host-gene class from
+`src/chrrna/08_partition_copies.py` (GENCODE v48; 2,224,106 of 2,224,106 copies joined)
+and splits each RBP's loci by class. Its own brute-force overlap check passes, and its
+class sums equal `loci_in_cat` for every RBP.
+
+**The defended hits are all on host transcripts.** Over the 1,794 screened-and-defended
+hits, 84–91% of loci are on the host strand: intronic or exonic copies whose host gene runs
+on the peak's strand. Intergenic: 0.0%. Off-host (host on the other strand): 0.0%. The rest
+are `ambiguous` (genes on both strands, 9–16%). That is not a property of the hits. It is
+the peak set: **99.9% of all PrismNet eCLIP peaks lie inside a same-strand GENCODE gene and
+0.08% outside any gene**, in the raw downloads as well as after prep. The restriction to
+annotated transcripts happened upstream of this repo.
+
+So the antisense result reads as: **these RBPs bind host pre-mRNA where it runs through an
+inverted copy**, which for Alu means its poly-U complement. That is real biology (it is the
+HNRNPC / Zarnack 2013 mechanism). But it is not evidence about antisense TE *transcripts*,
+and this peak set cannot provide any. To see intergenic or off-host TE transcription, start
+from ENCODE's own eCLIP peak calls, not the PrismNet redistribution.
+
+**Orientation test.** Region preference (introns vs exons vs UTRs) inflates enrichment for
+every intronic binder. To separate sequence-orientation specificity from that, the test
+looks only at host-strand intronic loci and asks, per (RBP, subfamily), whether the RBP's
+split between antisense copies (`intronic_anti`) and sense copies (`intronic_sense`)
+departs from the subfamily's own census: the share of all its intronic copies that sit
+antisense to their host. Binomial test, BH within cell, at least 10 loci per test.
+
+| cell | tests | q < 0.05 | antisense-preferring | sense-preferring |
+|---|---|---|---|---|
+| HepG2 | 703 (33 RBPs) | 553 | 478 | 75 |
+| K562 | 643 (36 RBPs) | 460 | 369 | 91 |
+
+- **Antisense-preferring:** HepG2 SUGP2 (99 subfamilies), MATR3 (74), HNRNPM (71),
+  PTBP1 (46), PCBP2 (39), HNRNPC (35), QKI (35), U2AF2 (31); K562 EXOSC5 (79), KHSRP
+  (66), HNRNPM (49), MATR3 (43), PTBP1 (40). Polypyrimidine-tract and U-rich binders,
+  as expected.
+- **Sense-preferring:** HepG2 HLTF (32), XPO5 (11), HNRNPL (9); K562 SAFB2 (53), KHDRBS1
+  (19). KHDRBS1 binds 90 sense and 0 antisense L1M5 copies against a census of 59%
+  antisense.
+
+The census counts every intron, not only expressed ones. If expressed introns carried a
+different orientation mix, every RBP would shift together. Checked per RBP over all its
+host-strand intronic loci, against a census expectation weighted by its own subfamily
+composition: the shared shift is +0.05 in antisense share for L1 (median observed 0.69 vs
+expected 0.63), and −0.07 / +0.04 for Alu (HepG2 / K562). RBPs spread about ±0.3 around
+it, so the test separates RBPs. Read L1 log2 odds relative to about +0.3 rather than 0.
+The median log2 odds over significant tests is inflated by the ≥ 10-loci floor, so don't
+quote it as an effect size.
 
 ## Correctness checks
 

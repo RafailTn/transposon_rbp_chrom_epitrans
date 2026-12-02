@@ -24,6 +24,7 @@ here and shares only the RepeatMasker filtering idea.
 hg38_L1_Alu_SVA_canonical.gtf      stage-1 product: filtered TE annotation (2,224,106 elements)
 cache/te_index.pkl                 stage-2 product: interval index consumed by every analysis script
 data/
+  SOURCES.tsv                      URL, published md5 and observed md5 of every downloaded input
   hg38_rmsk.gtf.gz                 INPUT  UCSC hg38 rmsk table dump (see §3)
   eCLIP_Peaks_K562_HepG2_K562/     INPUT  raw eCLIP peaks, 240 files
   eCLIP_Peaks_K562_HepG2_HepG2/    INPUT  raw eCLIP peaks, 205 files
@@ -130,6 +131,11 @@ UCSC updates `rmsk` in place across releases, so a fresh download may not match 
 will still run; expect small count differences and rerun the §6 comparison rather than assuming a
 bug.
 
+**Re-downloaded on 2026-12-02** (`data/SOURCES.tsv` records every URL and checksum). Both eCLIP zips
+match the hashes above. `hg38_rmsk.gtf.gz` was fetched as `rmsk.txt.gz` (the headerless form) and
+hashes to `b2e108b535550ba9e3cf83c77417380f`, not `c49fc304…`. The content is the same: it converts
+to the same 2,224,106 elements, and the result tables came out byte-identical (§6).
+
 ---
 
 ## 4. Reproducing the analysis
@@ -152,6 +158,21 @@ Expected console output, in order:
 | `run.sh` | prep summary, then `HepG2: 937,552 peaks … 1,037 enriched`, `K562: 885,395 peaks … 1,026 enriched`, `TOTAL significant: 2,063`, and finally `1794 / 2063 hypergeometric hits survive the permutation null at q < 0.05  (461 sense / 1333 antisense)` |
 
 The full console record of the last run is kept at `results/eclip/_perm_run.log`.
+
+Two opt-in steps are not part of `run.sh` (reasoning in `src/README.md`):
+
+```bash
+deps/.pixi/envs/default/bin/python src/enrich_permutation.py --all-tests   # ~2 h
+deps/.pixi/envs/default/bin/python src/enrich_host_context.py              # minutes
+```
+
+| stage | expects |
+|---|---|
+| `enrich_permutation.py --all-tests` | `77958 tests (all categories), across 213 (cell, RBP) pairs`, then `1274 / 77958 tests significant at q_perm < 0.05 with BH over all of them (13037 permuted)  (229 sense / 1045 antisense)` and `1270 of those passed the hypergeometric screen; 4 did not` |
+| `enrich_host_context.py` | `host classes joined to 2,224,106 / 2,224,106 indexed copies`, `overlap_pairs brute-force check … PASS`, `class sums vs loci_in_cat: all agree` for both cells, then `HepG2: 553 at q < 0.05` and `K562: 460 at q < 0.05` |
+
+`enrich_host_context.py` reads `data/chrrna/te_copy_key.tsv` and `te_copy_class.tsv`, built by
+`src/chrrna/make_saf.py` and `src/chrrna/08_partition_copies.py` (GENCODE v48).
 
 ### Stage 1 — `src/rmsk_to_canonical_gtf.sh [in] [out]`
 
@@ -231,11 +252,18 @@ All in `results/eclip/`. The `*_in_cat` columns are distinct TE copies, not peak
 | `rbp_te_enrichment_stranded_<CELL>.tsv` | one row per (RBP, subfamily, orientation) |
 | `rbp_te_enrichment_stranded_significant.tsv` | the hypergeometric screen's hits |
 | `rbp_te_enrichment_permutation.tsv` | every screened hit re-tested against the shift null |
-| `rbp_te_enrichment_permutation_significant.tsv` | those surviving at `q_perm < 0.05` — **the claim** |
+| `rbp_te_enrichment_permutation_significant.tsv` | those surviving at `q_perm < 0.05`; what the report and plots read |
+| `rbp_te_enrichment_permutation_alltests{,_significant}.tsv` | `--all-tests`: every row permuted, BH over all of them — **the FDR-controlled claim** |
+| `host_context_counts_<CELL>.tsv`, `host_context_hits.tsv` | loci per category split by host-gene class |
+| `orientation_asymmetry.tsv` | orientation test on host-strand intronic loci |
 | `distinct_loci_per_cell.tsv` | distinct TE copies driving the hits, per cell |
 | `top_enrichments.{png,pdf}` | top 15 robust hits per orientation |
 | `top_hits_across_cell_lines.{png,pdf}` | replication heatmap |
 | `_perm_run.log` | permutation stage console record |
+
+The screened run permutes only hypergeometric hits and runs BH within them, which does not control
+FDR; the all-tests table does. 1,270 of its 1,274 hits are among the screened run's 1,794 (1,089 vs
+1,297 with `obs_loci >= 10`). Every headline hit in §7 is significant in both.
 
 **Quote `q_perm`, not `q_hyper`, for anything load-bearing** — and quote `fold_perm` next to `q_perm`,
 `fold_pooled` next to `q_hyper`. The two folds do not agree, the gap is not a constant rescaling, and
@@ -264,6 +292,13 @@ These are the only tests in the project. They run automatically and must all pas
 The permutation is seeded per (cell, RBP) and reproduces exactly. **Two runs of the same code on the
 same annotation give identical tables.** A rerun that disagrees means the script or the inputs
 changed — not that the null is noisy.
+
+### Last verified: 2026-12-02, from a fresh public download
+
+Every input re-downloaded from its public source (§3), stages 1–3 rerun on this code:
+`hg38_L1_Alu_SVA_canonical.gtf` has 2,224,106 elements; `rbp_te_enrichment_stranded_*.tsv` and
+both `rbp_te_enrichment_permutation*.tsv` tables are **byte-identical** to the committed ones
+(`1794 / 2063`). The permutation took 105 min on that machine, with other jobs running.
 
 ### Diffing two result trees
 
@@ -352,6 +387,10 @@ L1PB1 median fold 50.3, `KHDRBS1` sense L1MEi 27.92×, `PRPF4` antisense SVA_D 1
   high-identity young copies are harder to see: L1H sits at 0.36% coverage against L1M's 1.85%, with
   zero L1H hits. The test stays fair because the null lives in the same footprint, but absence of
   AluY/L1HS hits is **not** evidence of absence.
+- **These peaks only see annotated transcripts.** 99.9% of the PrismNet eCLIP peaks lie inside a
+  GENCODE gene on the same strand, and 0.08% outside any gene. An "antisense TE" hit is a host
+  transcript running through an inverted copy, not an antisense TE transcript, and intergenic TE
+  transcription is invisible here. See "Host context" in `src/README.md`.
 - **L1 is not a minor contributor.** It supplies 13,383 of K562's hit loci against Alu's 6,492. Don't
   assume Alu dominates just because it is the higher-copy element.
 - **`fold_perm` runs smaller than `fold_pooled` here** (median 0.64). That sign is a property of this

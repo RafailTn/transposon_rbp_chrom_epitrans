@@ -26,7 +26,7 @@ sat_frac -- satellite density from the FULL rmsk table (repClass == Satellite),
     computed from few uniquely-mapping reads either way. Masked rather than
     interpreted.
 
-Usage: bin_covariates.py [--bin N] [--force]
+Usage: bin_covariates.py [--bin N] [--force] [--fasta FA]
 """
 import argparse
 import gzip
@@ -37,7 +37,12 @@ import sys
 import numpy as np
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FA = os.path.expanduser("~/Downloads/hg38/GRCh38.primary_assembly.genome.fa")
+# GENCODE GRCh38.primary_assembly.genome.fa, uncompressed, with a samtools .fai.
+# Project-relative first; the original location outside the project is the
+# fallback so an existing setup keeps working. --fasta overrides both.
+FA_CANDIDATES = [os.path.join(PROJ, "data", "GRCh38.primary_assembly.genome.fa"),
+                 os.path.expanduser("~/Downloads/hg38/GRCh38.primary_assembly.genome.fa")]
+FA = next((f for f in FA_CANDIDATES if os.path.exists(f)), FA_CANDIDATES[0])
 FAI = FA + ".fai"
 RMSK = os.path.join(PROJ, "data", "hg38_rmsk.gtf.gz")
 CACHE = os.path.join(PROJ, "cache")
@@ -50,6 +55,10 @@ def parse_args():
     p.add_argument("--bin", type=int, default=20000,
                    help="must match the TSA-seq track binning (20 kb)")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--fasta", default=None,
+                   help="GRCh38 primary-assembly fasta with .fai beside it "
+                        "(default: data/GRCh38.primary_assembly.genome.fa, else "
+                        "~/Downloads/hg38/...)")
     return p.parse_args()
 
 
@@ -144,7 +153,10 @@ def satellite(sizes, binsize):
 
 
 def main():
+    global FA, FAI
     a = parse_args()
+    if a.fasta:
+        FA, FAI = a.fasta, a.fasta + ".fai"
     os.makedirs(CACHE, exist_ok=True)
     out = os.path.join(CACHE, "bin_covariates_%d.npz" % a.bin)
     if os.path.exists(out) and not a.force:
