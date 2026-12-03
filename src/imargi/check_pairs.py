@@ -28,13 +28,13 @@ Knowing which side is RNA does not tell you whether a '+' in strand1 means the
 transcript was on '+' or on '-'. dUTP-style protocols invert it, and the whole
 SVA question is a sense/antisense question, so guessing here would silently swap
 the two channels. Calibrated against four housekeeping genes of known
-orientation, two per strand, exactly as src/chrrna/04_strandedness.sh does -- two
+orientation, two per strand -- two
 per strand so that a genome-wide strand imbalance cannot fake a clean answer.
 
 CHECK C -- SVA COVERAGE CENSUS.
 Is the test powered at all? Counts how many of the 5,974 SVA copies carry any
 RNA-end contact, split by subfamily, orientation and host-gene class from
-08_partition_copies.py, with L1 and Alu alongside for scale. If intergenic SVA
+partition_copies.py, with L1 and Alu alongside for scale. If intergenic SVA
 copies with contacts number in the tens rather than the hundreds, the distance
 test is underpowered and that is worth knowing before building a null.
 
@@ -65,13 +65,13 @@ import numpy as np
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PAIRS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")
-# Same release 08_partition_copies.py used; pass the GTF as argv[2] to override
+    PROJ, "data", "imargi", "4DNFIGDJIRV3.pairs.gz")
+# Same release partition_copies.py used; pass the GTF as argv[2] to override
 # (the committed pairs_checks.txt was built from gencode.v47.primary_assembly).
 GENCODE = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
     PROJ, "data", "gencode.v48.annotation.gtf.gz")
-KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
-CLASSES = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
+KEY = os.path.join(PROJ, "data", "te_copies", "te_copy_key.tsv")
+CLASSES = os.path.join(PROJ, "data", "te_copies", "te_copy_class.tsv")
 OUT = os.path.join(PROJ, "results", "imargi")
 
 BIN = 10000          # for the top-bin concentration discriminator
@@ -79,8 +79,7 @@ CHUNK = 4_000_000    # lines per chunk
 PROX = 1_000_000     # cis-proximal threshold
 
 # Known-orientation housekeeping genes, hg38. Two '+' and two '-' so a global
-# strand imbalance cannot produce a clean-looking verdict. Same set and same
-# reasoning as src/chrrna/04_strandedness.sh.
+# strand imbalance cannot produce a clean-looking verdict.
 HOUSEKEEPING = [
     ("GAPDH",  "chr12",  6534517,  6538371, "+"),
     ("RPL13A", "chr19", 49487608, 49492308, "+"),
@@ -92,7 +91,7 @@ MAXK = 4   # max nested TE copies checked at a point; asserted below
 
 
 def merge(iv):
-    """Sort + merge 1-based inclusive intervals. See 08_partition_copies.py --
+    """Sort + merge 1-based inclusive intervals. See partition_copies.py --
     the single-index lookup below is only valid on non-overlapping intervals."""
     if not iv:
         return np.empty(0, np.int64), np.empty(0, np.int64)

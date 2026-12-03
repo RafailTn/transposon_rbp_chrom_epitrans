@@ -17,7 +17,7 @@ than a re-encoding of the input.
 WHAT IT DOES NOT GIVE. Pairs are (RNA, DNA), never (DNA, DNA). There is one DNA
 anchor per record, so no contact matrix, no loop calls, no compartment calling
 comes out of this. The DNA ends define an RNA's NEIGHBOURHOOD. DNA-DNA questions
-need src/hic.
+need Hi-C, which this repo does not analyse.
 
 BOTH MAPQs ARE KEPT AND BOTH MATTER, for different reasons.
   mapq (RNA end) corrupts the ANCHOR: a mismapped RNA end attributes the contact
@@ -55,13 +55,13 @@ from collections import defaultdict
 import numpy as np
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
+KEY = os.path.join(PROJ, "data", "te_copies", "te_copy_key.tsv")
 
 if len(sys.argv) > 2:
     PAIRS_LIST, OUT = sys.argv[1:-1], sys.argv[-1]
 else:
     PAIRS_LIST = [sys.argv[1]] if len(sys.argv) > 1 else [
-        os.path.join(PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")]
+        os.path.join(PROJ, "data", "imargi", "4DNFIGDJIRV3.pairs.gz")]
     OUT = os.path.join(PROJ, "data", "imargi_contacts")
 
 KEEP = set("chr%s" % c for c in list(range(1, 23)) + ["X", "Y"])

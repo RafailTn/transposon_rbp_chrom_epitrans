@@ -1,24 +1,17 @@
-"""Search and download processed contact matrices from the 4D Nucleome portal.
+"""Search and download processed files from the 4D Nucleome portal (the iMARGI
+pairs: 4DNFIGDJIRV3). Needs the deps-3d env, which has requests; deps/ does not.
 
-    # what HiChIP mcools exist for K562?
-    python src/hic/fetch_4dn.py search --experiment-type HiChIP --biosource K562
+    # the iMARGI pairs this stage uses (H1, 8.8 GB)
+    python src/imargi/fetch_4dn.py get 4DNFIGDJIRV3 --out data/imargi
 
-    # in situ Hi-C, any cell type, list only
-    python src/hic/fetch_4dn.py search --experiment-type "in situ Hi-C"
-
-    # grab one
-    python src/hic/fetch_4dn.py get 4DNFI1ABCDEF --out data/hic
+    # list iMARGI files on the portal
+    python src/imargi/fetch_4dn.py search --experiment-type iMARGI
 
 Released 4DN files need no credentials. Files still under embargo return 403 and
 require a portal account plus an access key; pass --key KEY:SECRET for those.
 
-WHICH FILE TO TAKE
-The .mcool, essentially always. It is multi-resolution and already ICE-balanced,
-so the weights this pipeline reads are present. The .pairs are 5-50 GB and are
-only worth downloading if you intend to re-call loops or reprocess alignments for
-multi-mapping reads -- which is the one thing that would let young subfamilies
-(AluY, L1HS, SVA-E/F) into the analysis at all, and is a much bigger project than
-this one.
+WHICH FILE TO TAKE. For iMARGI, the .pairs: the RNA-end strand and both MAPQs
+are the measurement, and no matrix keeps them (src/imargi/README.md, "Data").
 """
 import argparse
 import os
@@ -53,7 +46,7 @@ def parse_args():
 
     g = sp.add_parser("get", help="download processed files by accession")
     g.add_argument("accession", nargs="+")
-    g.add_argument("--out", default="data/hic")
+    g.add_argument("--out", default="data/imargi")
     g.add_argument("--key", default=None)
     return p.parse_args()
 
@@ -132,7 +125,7 @@ def search(a):
               f"{(i.get('experiment_type') or '?')[:15]:<15} "
               f"{(i.get('biosource_name') or '?')[:26]:<26} "
               f"{(i.get('dataset') or '')[:38]}")
-    print(f"\ndownload with:  python src/hic/fetch_4dn.py get <accession> --out data/hic")
+    print(f"\ndownload with:  python src/imargi/fetch_4dn.py get <accession> --out data/imargi")
 
 
 def get(a):

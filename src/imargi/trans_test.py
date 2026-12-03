@@ -2,7 +2,7 @@
 """Do TE-derived RNAs contact DNA at distance more than their position predicts?
 
 THE QUESTION. An architectural RNA acts somewhere other than where it was
-transcribed. Chromatin retention (src/chrrna) and m6A competence (src/mintseq)
+transcribed. Chromatin retention and m6A competence (src/mintseq)
 are necessary but very weak evidence, because pervasive nascent transcription has
 both properties. This asks the discriminating question directly: of the contacts
 made by RNA emanating from a TE subfamily, what fraction reach distal cis or
@@ -16,8 +16,7 @@ different things and neither is sufficient alone:
    contact geometry varies enormously across the genome. A rigid toroidal shift
    of each subfamily's copies, one offset per chromosome, preserves copy spacing
    and asks: if these copies sat elsewhere, would RNA from those positions look
-   equally distal? Same construction as enrich_permutation.py and
-   te_tss_contacts.py.
+   equally distal? Same construction as enrich_permutation.py.
 
 2. THE PRE-mRNA BASELINE controls for the SCALE of the answer. Nascent
    pre-mRNA is the canonical locally-tethered RNA: transcribed, chromatin-bound,
@@ -53,7 +52,7 @@ The shifts do not depend on the statistic, so the raw dclass tallies are dumped
 to tallies_<class>.npz and any reduction can be re-derived without rerunning.
 
 INTERGENIC COPIES ONLY, by default. A TE inside a gene inherits the host's
-contact profile wholesale; see 08_partition_copies.py.
+contact profile wholesale; see partition_copies.py.
 
 STRAND. check_pairs.py measured that strand1 is INVERTED relative to transcript
 strand on this library. That is re-derived here from the stored raw strand and
@@ -124,11 +123,11 @@ import numpy as np
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ARR = os.path.join(PROJ, "data", "imargi")
-PAIRS = os.path.join(PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")
-KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
-CLS = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
-# Project-relative, and the SAME release 08_partition_copies.py classed the
-# copies against (src/chrrna/README.md), so "intergenic" and the intron baseline
+PAIRS = os.path.join(PROJ, "data", "imargi", "4DNFIGDJIRV3.pairs.gz")
+KEY = os.path.join(PROJ, "data", "te_copies", "te_copy_key.tsv")
+CLS = os.path.join(PROJ, "data", "te_copies", "te_copy_class.tsv")
+# Project-relative, and the SAME release partition_copies.py classed the
+# copies against (src/te_copies/README.md), so "intergenic" and the intron baseline
 # come from one annotation. Override with --gencode. The committed tables up to
 # the abundance-matching rework were built from
 # ~/Downloads/hg38/gencode.v47.primary_assembly.annotation.gtf.gz; pass that
@@ -375,7 +374,7 @@ def tally(cnt, plus, groups, ngroup):
 
 def read_gene_spans(path=GENCODE):
     """chrom -> merged 1-based inclusive spans of EVERY gene record, any biotype,
-    either strand. This is the genic space 08_partition_copies.py tests copies
+    either strand. This is the genic space partition_copies.py tests copies
     against, so its complement is exactly where an `intergenic` copy can sit."""
     raw = defaultdict(list)
     with gzip.open(path, "rt") as fh:

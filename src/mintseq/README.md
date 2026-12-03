@@ -49,7 +49,7 @@ liftOver is involved:
 
 ```bash
 python src/mintseq/make_hg19_key.py      # -> data/mintseq/te_copy_key_hg19.tsv
-python src/chrrna/08_partition_copies.py data/gencode.v19.annotation.gtf.gz \
+python src/te_copies/partition_copies.py data/gencode.v19.annotation.gtf.gz \
     data/mintseq/te_copy_key_hg19.tsv data/mintseq/te_copy_class_hg19.tsv
 python src/mintseq/enrich_m6a.py --keep intergenic       # -> te_m6a_enrichment_intergenic*.tsv
 python src/mintseq/enrich_m6a.py --keep intronic_anti    # likewise _intronic_anti, _intronic_sense

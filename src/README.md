@@ -53,8 +53,8 @@ python src/enrich_permutation.py --all-tests   # -> rbp_te_enrichment_permutatio
 python src/enrich_host_context.py              # -> host_context_*.tsv, orientation_asymmetry.tsv (~min)
 ```
 
-`enrich_host_context.py` needs `data/chrrna/te_copy_key.tsv` and `te_copy_class.tsv`,
-built by `src/chrrna/make_saf.py` and `08_partition_copies.py`. `--hits TSV` annotates a
+`enrich_host_context.py` needs `data/te_copies/te_copy_key.tsv` and `te_copy_class.tsv`,
+built by `src/te_copies/make_copy_key.py` and `partition_copies.py`. `--hits TSV` annotates a
 different hit table (the default is the screened permutation table).
 
 All of them still take optional positional dirs (`data_dir`, `results_dir`), so a
@@ -410,7 +410,7 @@ cell.
 ## Host context: what "antisense" means in this peak set
 
 `enrich_host_context.py` joins every indexed copy to its host-gene class from
-`src/chrrna/08_partition_copies.py` (GENCODE v48; 2,224,106 of 2,224,106 copies joined)
+`src/te_copies/partition_copies.py` (GENCODE v48; 2,224,106 of 2,224,106 copies joined)
 and splits each RBP's loci by class. Its own brute-force overlap check passes, and its
 class sums equal `loci_in_cat` for every RBP.
 

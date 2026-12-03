@@ -66,7 +66,7 @@ if len(sys.argv) > 2:
     OUT = sys.argv[-1]
 else:
     PAIRS_LIST = [sys.argv[1]] if len(sys.argv) > 1 else [
-        os.path.join(PROJ, "data", "hic", "4DNFIGDJIRV3.pairs.gz")]
+        os.path.join(PROJ, "data", "imargi", "4DNFIGDJIRV3.pairs.gz")]
     OUT = os.path.join(PROJ, "data", "imargi")
 
 PROX = 1_000_000

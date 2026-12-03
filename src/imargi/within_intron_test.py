@@ -23,9 +23,7 @@ against that null would manufacture large positive z from membership alone.
 THE CHANNEL. For an intronic copy the read channel running WITH the host strand
 is host pre-mRNA passing through, co-directionally, swamping whatever the copy
 itself produces. Only the HOST-OPPOSITE strand is interpretable, so only it is
-counted, in both the TE and control regions. (src/chrrna quantified that
-asymmetry at 49x, but in K562 and on a different assay -- the argument here is
-mechanical and does not rest on that figure.) Since strand1 is inverted on this
+counted, in both the TE and control regions. Since strand1 is inverted on this
 library (check_pairs.py), host-opposite transcript means strand1 == the gene's
 strand; that is asserted below on housekeeping genes, not assumed.
 

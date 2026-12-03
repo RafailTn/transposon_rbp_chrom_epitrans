@@ -20,7 +20,7 @@ WHAT THIS WRITES (all under results/eclip/, nothing existing is overwritten):
 
   host_context_counts_<CELL>.tsv
       every (RBP, subfamily, orientation): distinct loci split by host class
-      (data/chrrna/te_copy_class.tsv, from src/chrrna/08_partition_copies.py).
+      (data/te_copies/te_copy_class.tsv, from src/te_copies/partition_copies.py).
       Columns sum to loci_in_cat of the stranded table; that is asserted.
 
   host_context_hits.tsv
@@ -90,8 +90,8 @@ POS = [x for x in ARGV if not x.startswith("--")]
 DATA = POS[0] if len(POS) > 0 else f"{PROJ}/data/eclip"
 RESULTS = POS[1] if len(POS) > 1 else f"{PROJ}/results/eclip"
 HITS = HITS or f"{RESULTS}/rbp_te_enrichment_permutation_significant.tsv"
-KEY = f"{PROJ}/data/chrrna/te_copy_key.tsv"
-CLS = f"{PROJ}/data/chrrna/te_copy_class.tsv"
+KEY = f"{PROJ}/data/te_copies/te_copy_key.tsv"
+CLS = f"{PROJ}/data/te_copies/te_copy_class.tsv"
 
 CLASSES = ["intergenic", "intronic_sense", "exonic_sense", "intronic_anti",
            "exonic_anti", "ambiguous", "no_annotation", "unmapped"]
@@ -115,8 +115,8 @@ def load_classes():
     """chrom -> int8 class per index entry, aligned to the index's sorted order."""
     for p in (KEY, CLS):
         if not os.path.exists(p):
-            sys.exit(f"missing {p} -- run src/chrrna/make_saf.py and "
-                     "08_partition_copies.py first")
+            sys.exit(f"missing {p} -- run src/te_copies/make_copy_key.py and "
+                     "partition_copies.py first")
     gcls = {}
     with open(CLS) as fh:
         next(fh)

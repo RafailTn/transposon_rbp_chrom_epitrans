@@ -29,7 +29,7 @@ pre-mRNA (see make_hg19_key.py), so --keep restricts BOTH the tested category
 and its background to copies of the given host class(es), e.g. intergenic. The
 input floor is still computed over ALL copies, before the class filter, so a
 restricted run stays on the same scale as the all-copies run and the two can be
-compared directly (same rule as the size factor in src/chrrna/06). Outputs gain
+compared directly. Outputs gain
 a _<classes> suffix; the all-copies tables are never overwritten.
 
 Usage: enrich_m6a.py [results_dir] [--min-input-frac F] [--min-copies N]
@@ -56,7 +56,7 @@ ap.add_argument("--min-copies", type=int, default=20,
                 help="minimum qualifying copies for a category to be tested")
 ap.add_argument("--keep", default=None,
                 help="comma-separated host classes to restrict to (from "
-                     "08_partition_copies.py), e.g. intergenic")
+                     "partition_copies.py), e.g. intergenic")
 ap.add_argument("--classes", default=os.path.join(
     PROJ, "data", "mintseq", "te_copy_class_hg19.tsv"))
 ap.add_argument("--key", default=os.path.join(

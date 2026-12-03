@@ -1,9 +1,8 @@
 # nuclear stage: where do L1 / Alu / SVA DNA copies sit in the nucleus?
 
 A **DNA-position** question, deliberately separate from the RNA stages. TSA-seq has no
-strand, so nothing here bears on the sense/antisense hypothesis `src/imargi` and
-`src/chrrna` test. This is the better-instrumented version of what `src/hic` asks: actual
-distance to nuclear bodies rather than A/B compartment.
+strand, so nothing here bears on the sense/antisense hypothesis `src/imargi` tests. It
+measures actual distance to nuclear bodies rather than A/B compartment.
 
 ## Data
 

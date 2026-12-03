@@ -171,8 +171,8 @@ deps/.pixi/envs/default/bin/python src/enrich_host_context.py              # min
 | `enrich_permutation.py --all-tests` | `77958 tests (all categories), across 213 (cell, RBP) pairs`, then `1274 / 77958 tests significant at q_perm < 0.05 with BH over all of them (13037 permuted)  (229 sense / 1045 antisense)` and `1270 of those passed the hypergeometric screen; 4 did not` |
 | `enrich_host_context.py` | `host classes joined to 2,224,106 / 2,224,106 indexed copies`, `overlap_pairs brute-force check … PASS`, `class sums vs loci_in_cat: all agree` for both cells, then `HepG2: 553 at q < 0.05` and `K562: 460 at q < 0.05` |
 
-`enrich_host_context.py` reads `data/chrrna/te_copy_key.tsv` and `te_copy_class.tsv`, built by
-`src/chrrna/make_saf.py` and `src/chrrna/08_partition_copies.py` (GENCODE v48).
+`enrich_host_context.py` reads `data/te_copies/te_copy_key.tsv` and `te_copy_class.tsv`, built by
+`src/te_copies/make_copy_key.py` and `src/te_copies/partition_copies.py` (GENCODE v48).
 
 ### Stage 1 — `src/rmsk_to_canonical_gtf.sh [in] [out]`
 

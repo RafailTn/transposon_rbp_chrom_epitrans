@@ -118,8 +118,8 @@ import pyBigWig
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSA = os.path.join(PROJ, "data", "tsa")
-KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
-CLS = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
+KEY = os.path.join(PROJ, "data", "te_copies", "te_copy_key.tsv")
+CLS = os.path.join(PROJ, "data", "te_copies", "te_copy_class.tsv")
 CACHE = os.path.join(PROJ, "cache")
 RMSK = os.path.join(PROJ, "data", "hg38_rmsk.gtf.gz")
 # Negative-control repeats: "Class" scores every family in the class plus the

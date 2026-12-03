@@ -18,16 +18,16 @@ between two ligated ends* is unknown. Copy-number inflation and derivative-chrom
 topology both act directly on that readout. An unquantified bias cannot be used to
 support a conclusion, so it is not used at all.
 
-Where another stage is cited below it is flagged, because **`src/chrrna`, `src/mintseq`
-and the eCLIP stage are all K562/HepG2**. Those citations are design rationale or
+Where another stage is cited below it is flagged, because **`src/mintseq` and the eCLIP
+stage are K562/HepG2**. Those citations are design rationale or
 context, never evidence for the H1 result.
 
 ## Why this assay and not the others
 
-`src/chrrna` established that Alu and SVA antisense RNA is chromatin-retained, and
-`src/mintseq` that SVA antisense is the least m6A-depleted antisense repeat class. Both are
-**necessary but very weak** evidence: pervasive nascent transcription is chromatin-retained
-by definition and looks identical in those assays. (The MINT-Seq result is weaker than it
+`src/mintseq` found SVA antisense to be the least m6A-depleted antisense repeat class (and
+an earlier chromatin-RNA analysis, since removed from the repo, found Alu and SVA antisense
+RNA chromatin-retained). Both are **necessary but very weak** evidence: pervasive nascent
+transcription is chromatin-retained by definition and looks identical in those assays. (The MINT-Seq result is weaker than it
 first read: split by host context, SVA antisense on *intergenic* copies is depleted,
 median log2 IP/input −0.57; the "not depleted" figure came from intronic copies whose
 antisense channel is host pre-mRNA. See `src/mintseq/README.md`.) Neither can show the
@@ -37,8 +37,8 @@ was transcribed. iMARGI measures exactly that.
 (Those stages are K562. They motivate the question; they cannot confirm the answer, both
 because they measure something else and because they are a different cell line.)
 
-`src/hic` is a different question again: it asks where the TE **DNA copies** sit relative
-to compartments and promoters. DNA position is not RNA function.
+`src/nuclear` is a different question again: it asks where the TE **DNA copies** sit
+relative to nuclear bodies. DNA position is not RNA function.
 
 ## Data
 
@@ -52,9 +52,8 @@ Sheng Zhong lab, 4 bioreps, GRCh38, released.
 
 Take the **combined pairs**. The mcool bins both ends, and at any resolution a cooler
 offers an SVA is sub-bin — binning discards which copy the RNA came from, which is the
-entire measurement. `fetch_4dn.py`'s docstring recommends the mcool; that advice is
-correct for `src/hic` and wrong here. (`fetch_4dn.py` also needs the `deps-3d` env, not
-`deps` — it imports `requests`, which `deps` does not carry.)
+entire measurement. (`fetch_4dn.py` needs the `deps-3d` env, not `deps` — it imports
+`requests`, which `deps` does not carry.)
 
 Downloaded md5 verified against the portal: `f5d1f95a763065592987fc123981bd01`.
 **285,576,525 pairs.**
@@ -89,8 +88,8 @@ not evidence of absence.
 
 **Do not realign from FASTQ to "recover" multimappers.** The readout is a distance between
 where the RNA was transcribed and where the DNA end landed, so it needs a unique RNA
-origin. Random multimapper assignment (as STAR does in `src/chrrna`, where it is correct
-for counting) would randomise that origin and destroy the measurement. Unique alignment is
+origin. Random multimapper assignment (as STAR does, which is fine for counting) would
+randomise that origin and destroy the measurement. Unique alignment is
 a requirement here, not a limitation.
 
 ## The two conventions, both measured not assumed
@@ -403,9 +402,8 @@ manufacture large positive z from gene-body membership alone.
 
 **Only the host-opposite strand is counted.** For an intronic copy the channel running with
 the host strand is pre-mRNA passing through, co-directionally, and swamping whatever the copy
-itself produces. (`src/chrrna` quantified that asymmetry at 49× in K562; the argument here is
-mechanical and does not depend on that figure, which is why no H1 equivalent is needed to
-justify the design.) Since strand1 is inverted,
+itself produces. (The argument is mechanical, so no measured asymmetry is needed to justify
+it.) Since strand1 is inverted,
 host-opposite means `strand1 == gene strand`, asserted on housekeeping genes. Which TE
 orientation that is follows from the copy's class, so the label is derived, never chosen:
 
@@ -619,7 +617,7 @@ and the default-families one is the reference table.
 ## Running it
 
 ```bash
-python src/hic/fetch_4dn.py get 4DNFIGDJIRV3 --out data/hic   # needs deps-3d (requests)
+python src/imargi/fetch_4dn.py get 4DNFIGDJIRV3 --out data/imargi   # needs deps-3d (requests)
 python src/imargi/check_pairs.py            # -> results/imargi/pairs_checks.txt
 python src/imargi/extract_rna_ends.py       # -> data/imargi/
 python src/imargi/extract_contacts.py       # -> data/imargi_contacts/
@@ -735,5 +733,4 @@ is generally distal". It was applied to a null that was not matched on depth.
 An internal descriptive check from before any test still holds, and agrees with the
 matched result's ordering: **L1 sense is the most cis-proximal category (45.1%)** of any
 measured, which is what host pre-mRNA passengers predict, and **SVA antisense is the least
-(25.6%)**. Both come from this dataset. (`src/chrrna` reported a compatible L1-sense result
-in K562; noted, not counted.)
+(25.6%)**. Both come from this dataset.

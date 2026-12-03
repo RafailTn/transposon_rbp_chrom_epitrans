@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Write an hg19 TE copy key so src/chrrna/08_partition_copies.py can classify
+"""Write an hg19 TE copy key so src/te_copies/partition_copies.py can classify
 the MINT-Seq copies by host-gene context.
 
 WHY. For an intronic copy, one of its two strand channels IS host pre-mRNA: the
@@ -16,7 +16,7 @@ The key is built from results/mintseq/te_copy_signal.tsv.gz itself, one row per
 signal row in the same order (gene_id TE<row number>), so enrich_m6a.py can join
 classes back without any coordinate matching. Coordinates are converted ONCE:
 the signal table is BED 0-based half-open (from the hg19 rmsk dump), the key is
-GTF-style 1-based inclusive, which is what 08_partition_copies.py expects and
+GTF-style 1-based inclusive, which is what partition_copies.py expects and
 what GENCODE uses. hg19-native throughout -- no liftOver, for the reason given
 in src/mintseq/README.md.
 
@@ -24,7 +24,7 @@ Then classify against GENCODE v19 (the last hg19 release; chromosome names are
 UCSC-style chr1.., matching the key):
 
     python src/mintseq/make_hg19_key.py
-    python src/chrrna/08_partition_copies.py data/gencode.v19.annotation.gtf.gz \\
+    python src/te_copies/partition_copies.py data/gencode.v19.annotation.gtf.gz \\
         data/mintseq/te_copy_key_hg19.tsv data/mintseq/te_copy_class_hg19.tsv
     python src/mintseq/enrich_m6a.py --keep intergenic
 

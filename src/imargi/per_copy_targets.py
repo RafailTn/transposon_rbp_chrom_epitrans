@@ -78,8 +78,8 @@ import numpy as np
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CON = os.path.join(PROJ, "data", "imargi_contacts")
-KEY = os.path.join(PROJ, "data", "chrrna", "te_copy_key.tsv")
-CLS = os.path.join(PROJ, "data", "chrrna", "te_copy_class.tsv")
+KEY = os.path.join(PROJ, "data", "te_copies", "te_copy_key.tsv")
+CLS = os.path.join(PROJ, "data", "te_copies", "te_copy_class.tsv")
 OUT = os.path.join(PROJ, "results", "imargi")
 
 

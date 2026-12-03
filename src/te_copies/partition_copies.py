@@ -1,30 +1,19 @@
 #!/usr/bin/env python
-"""Partition TE copies by host-gene context, to separate real TE transcription
-from host pre-mRNA passenger reads.
+"""Partition TE copies by host-gene context, so host pre-mRNA can be told apart
+from the TE's own transcript.
 
-WHY THIS EXISTS. The chromatin/cytoplasm contrast in 06 has a confounder it
-cannot see. Chromatin RNA is nascent and largely unspliced; cytoplasmic RNA is
-mature and spliced. A TE copy sitting inside an intron, on the SAME strand as its
-host gene, therefore collects host pre-mRNA reads into its own *sense* channel --
-present in the chromatin fraction, absent from the cytoplasmic one -- and scores
-as "chromatin-retained" with no TE transcription involved anywhere. L1 copies are
-overwhelmingly intronic/intergenic, so the observed L1-sense retention is exactly
-what that artefact would produce.
+WHY THIS EXISTS. A TE copy inside a gene shares one of its two strand channels
+with the host transcript: the sense channel when the copy runs with the host,
+the antisense channel when it runs against it. In that channel any RNA assay
+measures host pre-mRNA (or mature mRNA, for an exonic copy), not the TE.
+Copies whose host lies on the OPPOSITE strand are a useful control rather than
+a nuisance: host pre-mRNA lands in their antisense channel, so their sense
+channel is as clean as an intergenic copy's.
 
-The mirror case matters too, and cuts the other way: a TE overlapping an EXON on
-the host's strand rides in mature mRNA and is exported. Alu is the classic
-exonized element, abundant in 3'UTRs, so Alu-sense export is exactly what
-exonization alone would produce.
-
-Both stories are testable by the same partition. Re-run 06 on the `intergenic`
-class:
-
-  * L1-sense retention survives at similar magnitude -> the signal is about L1.
-  * It collapses -> the headline was host-gene pre-mRNA.
-
-Copies whose host lies on the OPPOSITE strand are a useful control rather than a
-nuisance: host pre-mRNA lands in their antisense channel, so their sense channel
-is as clean as an intergenic copy's.
+Read by: src/enrich_host_context.py (eCLIP), every src/imargi script (the
+intergenic set, and the host-opposite channel of the within-intron test),
+src/nuclear/te_nuclear_position.py, and, with an hg19 key from
+src/mintseq/make_hg19_key.py, src/mintseq/enrich_m6a.py --keep.
 
 CLASSES
 
@@ -38,7 +27,7 @@ CLASSES
                    silently folded into intergenic (see below)
 
 COORDINATES. This is the one script in the project where nothing is converted.
-te_copy_key.tsv carries the GTF coordinates through unchanged (make_saf.py copies
+te_copy_key.tsv carries the GTF coordinates through unchanged (make_copy_key.py copies
 them straight across, since SAF is GTF-like), and GENCODE is a GTF too, so both
 sides are 1-based inclusive. Overlap is `a_start <= b_end and a_end >= b_start`.
 Do not paste the half-open test from build_te_index.py or the eclip scripts in
@@ -68,7 +57,7 @@ them would quietly seed the control class -- the one the whole deconfounding tes
 rests on -- with unexamined copies. They keep a row in the output so the partition
 stays auditable against the key, but no TE_KEEP class selects them.
 
-Usage: 08_partition_copies.py <gencode.gtf[.gz]> [te_copy_key.tsv] [out.tsv]
+Usage: partition_copies.py <gencode.gtf[.gz]> [te_copy_key.tsv] [out.tsv]
 """
 import gzip
 import os
@@ -80,9 +69,9 @@ import numpy as np
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GENCODE = sys.argv[1] if len(sys.argv) > 1 else None
 KEY = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
-    PROJ, "data", "chrrna", "te_copy_key.tsv")
+    PROJ, "data", "te_copies", "te_copy_key.tsv")
 OUT = sys.argv[3] if len(sys.argv) > 3 else os.path.join(
-    PROJ, "data", "chrrna", "te_copy_class.tsv")
+    PROJ, "data", "te_copies", "te_copy_class.tsv")
 
 # Brute-forced against a naive scan at the end. chr21 is small enough to hold
 # raw unmerged intervals for, and carries all three families.
@@ -224,11 +213,11 @@ def naive(raw_g, raw_e, s, e, strand):
 
 def main():
     if GENCODE is None or not os.path.exists(GENCODE):
-        sys.exit("usage: 08_partition_copies.py <gencode.gtf.gz> [key] [out]\n"
+        sys.exit("usage: partition_copies.py <gencode.gtf.gz> [key] [out]\n"
                  "GENCODE is not shipped with this project; see the module "
                  "docstring for the download URL.")
     if not os.path.exists(KEY):
-        sys.exit("missing %s -- run make_saf.py first" % KEY)
+        sys.exit("missing %s -- run make_copy_key.py first" % KEY)
 
     gm, em, raw_g, raw_e = read_gencode(GENCODE)
 
@@ -323,13 +312,7 @@ def main():
         for c, k in sorted(missing, key=lambda x: -x[1])[:5]:
             print("      %-24s %d" % (c, k))
 
-    print("\nNext: re-run 06 on one class at a time, e.g.\n"
-          "  TE_CLASSES=%s TE_KEEP=intergenic \\\n"
-          "    python src/chrrna/06_enrich_chrrna.py <counts_dir> "
-          "results/chrrna_intergenic\n"
-          "then 07_deseq2.R on that directory. Compare the L1-sense log2FC "
-          "against the all-copies run." % OUT)
-
+    print("\nwrote %s" % OUT)
 
 if __name__ == "__main__":
     main()
