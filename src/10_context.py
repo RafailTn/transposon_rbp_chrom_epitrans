@@ -29,7 +29,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts")
 GENES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "work", "gene_counts")
-RES = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "results")
 CTX = os.path.join(ROOT, "data", "te_context.tsv")
 
 # Reuse the sample list and parsers from 06 rather than re-deriving them.
@@ -40,6 +39,8 @@ _argv, sys.argv = sys.argv, sys.argv[:1]
 _spec.loader.exec_module(enrich)
 sys.argv = _argv
 SAMPLES = [s for s, _, _ in enrich.SAMPLES]
+# results/ for K562, results/<CELL>/ otherwise (CELL env, see 06).
+RES = sys.argv[3] if len(sys.argv) > 3 else enrich.RES_CELL
 
 
 def main():

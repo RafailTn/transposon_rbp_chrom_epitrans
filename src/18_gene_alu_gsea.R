@@ -39,7 +39,10 @@
 args <- commandArgs(trailingOnly = TRUE)
 # Project root = the parent of src/, wherever this is run from.
 root <- normalizePath(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), ".."))
-res_dir <- if (length(args) >= 1) args[1] else file.path(root, "results")
+# CELL (default K562) picks the libraries; results/ for K562, results/<CELL>/ otherwise.
+cell <- Sys.getenv("CELL", "K562")
+res_dir <- if (length(args) >= 1) args[1] else
+  if (cell == "K562") file.path(root, "results") else file.path(root, "results", cell)
 family <- if (length(args) >= 2) args[2] else "Alu"
 te <- tolower(family)
 suppressPackageStartupMessages({
@@ -49,9 +52,17 @@ suppressPackageStartupMessages({
 })
 set.seed(1)
 
+# The per-gene model (~ lib + type + aluChr) needs 2 + 2 Takara libraries; with
+# one per fraction (MCF7) it is saturated -- no dispersion, no statistic to rank.
+runs <- read.delim(file.path(root, "config", "runs.tsv"))
+if (!all(paste0(cell, c("_chr_Takara_rep2", "_cyto_Takara_rep2")) %in% runs$sample)) {
+  cat("host-gene test needs 2 + 2 Takara libraries;", cell, "has fewer -- skipped\n")
+  quit(save = "no", status = 0)
+}
+
 tab0 <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", te)), check.names = FALSE)
-libs <- c("K562_chr_Takara_rep1", "K562_chr_Takara_rep2",
-          "K562_cyto_Takara_rep1", "K562_cyto_Takara_rep2")
+libs <- paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
+                   "_cyto_Takara_rep1", "_cyto_Takara_rep2"))
 sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)[libs, "sf_gene"]
 
 # Floors, not effect filters: enough TE and intron reads for a per-gene ratio,
@@ -190,8 +201,8 @@ for (which in c("raw", "adjusted")) {
   for (coll in names(sets)) {
     x <- gs[gs$statistic == which & gs$collection == coll, ]
     cat(sprintf("\n== %s / %s: %d sets tested, %d padj<0.05, %d padj<0.25\n", which, coll,
-                nrow(x), sum(x$padj < 0.05), sum(x$padj < 0.25)))
-    x <- head(x[x$padj < 0.25, ], 12)
+                nrow(x), sum(x$padj < 0.05, na.rm = TRUE), sum(x$padj < 0.25, na.rm = TRUE)))
+    x <- head(x[which(x$padj < 0.25), ], 12)
     if (nrow(x)) for (i in seq_len(nrow(x)))
       cat(sprintf("  %-60s n=%3d NES=%+5.2f padj=%.2g  %s\n", substr(x$pathway[i], 1, 60), x$size[i],
                   x$NES[i], x$padj[i], substr(x$leadingEdge[i], 1, 60)))

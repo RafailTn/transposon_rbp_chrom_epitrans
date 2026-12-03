@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 """Aggregate featureCounts output to (subfamily, orientation) and score chromatin
-retention of L1 / Alu / SVA in K562.
+retention of L1 / Alu / SVA, per cell line.
+
+CELL LINE. CELL (default K562) picks the runs.tsv samples named <CELL>_*;
+outputs go to results/ for K562 and results/<CELL>/ otherwise. 10, 14 and 15
+take the sample list and the results dir from here.
 
 WHY SUBFAMILY AND NOT PER COPY. Everywhere else in this project the counting unit
 is the individual TE copy, deliberately. Here it cannot be. STAR was run with
@@ -41,8 +45,11 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
+CELL = os.environ.get("CELL", "K562")
+# K562 keeps the original results/ layout; other lines get their own folder.
+RES_CELL = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
 COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts")
-RES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "results")
+RES = sys.argv[2] if len(sys.argv) > 2 else RES_CELL
 KEY = os.path.join(ROOT, "data", "te_copy_key.tsv")
 
 # runs.tsv fraction -> group label used below. Read from runs.tsv so the sample
@@ -57,12 +64,19 @@ def read_samples():
         next(fh)
         for line in fh:
             f = line.rstrip("\n").split("\t")
-            if len(f) >= 3 and f[0]:
+            if len(f) >= 3 and f[0].startswith(CELL + "_"):
                 out.append((f[0], GROUP[f[1]], int(f[2])))
     return out
 
 
 SAMPLES = read_samples()
+if not SAMPLES:
+    sys.exit("no samples for CELL=%s in config/runs.tsv" % CELL)
+
+
+def by_group(group):
+    """Sample names of one group (chromatin / cytoplasm / chrRNA), by replicate."""
+    return [s for s, g, _ in sorted(SAMPLES, key=lambda x: x[2]) if g == group]
 ORIENTS = ("sense", "antisense")
 
 
@@ -151,6 +165,12 @@ def main():
     # Descriptive effect sizes: normalised chromatin/cytoplasm ratio, per
     # replicate pair, so concordance is visible rather than averaged away.
     eps = 1.0
+    chrs, cyts, nebs = by_group("chromatin"), by_group("cytoplasm"), by_group("chrRNA")
+    # 2 + 2 is the design; 1 + 1 (MCF7) gives rep1 only, with rep2 and the
+    # concordance flag NA -- a point estimate with no replicate check.
+    if (len(chrs), len(cyts)) not in ((2, 2), (1, 1)):
+        sys.exit("need 2+2 (or 1+1) Takara chromatin + cytoplasm samples for %s" % CELL)
+    single = len(chrs) == 1
     rows = []
     for sub, orient in keys:
         row = agg[(sub, orient)]
@@ -158,20 +178,24 @@ def main():
         def n(s):
             return row.get(s, 0.0) / sf[s]
 
-        c1, c2 = n("K562_chr_Takara_rep1"), n("K562_chr_Takara_rep2")
-        y1, y2 = n("K562_cyto_Takara_rep1"), n("K562_cyto_Takara_rep2")
+        c1, y1 = n(chrs[0]), n(cyts[0])
         l1 = np.log2((c1 + eps) / (y1 + eps))
-        l2 = np.log2((c2 + eps) / (y2 + eps))
-        chr_nb = 0.5 * (n("K562_chrRNA_rep1") + n("K562_chrRNA_rep2"))
+        if single:
+            c2, y2, l2 = c1, y1, l1
+        else:
+            c2, y2 = n(chrs[1]), n(cyts[1])
+            l2 = np.log2((c2 + eps) / (y2 + eps))
+        # NEB chrRNA is optional (not every line has it); NA when absent.
+        chr_nb = float(np.mean([n(x) for x in nebs])) if nebs else "NA"
         rows.append({
             "subfamily": sub, "orientation": orient,
             "family": gid_fam.get(next(iter(support.get((sub, orient), {"TE0"}))), "NA"),
             "n_copies_with_reads": len(support.get((sub, orient), ())),
             "chr_mean": 0.5 * (c1 + c2), "cyto_mean": 0.5 * (y1 + y2),
             "chrRNA_neb_mean": chr_nb,
-            "log2_retention_rep1": l1, "log2_retention_rep2": l2,
+            "log2_retention_rep1": l1, "log2_retention_rep2": "NA" if single else l2,
             "log2_retention": 0.5 * (l1 + l2),
-            "reps_agree": "yes" if (l1 > 0) == (l2 > 0) else "NO",
+            "reps_agree": "NA" if single else ("yes" if (l1 > 0) == (l2 > 0) else "NO"),
         })
 
     cols = ["subfamily", "orientation", "family", "n_copies_with_reads",
@@ -196,7 +220,7 @@ def main():
           % ("subfamily", "orient", "fam", "copies", "log2ret", "cyto"))
     shown = 0
     for r in rows:
-        if r["reps_agree"] != "yes" or r["n_copies_with_reads"] < 20:
+        if r["reps_agree"] == "NO" or r["n_copies_with_reads"] < 20:
             continue
         print("  %-12s %-10s %-5s %8d %9.3f %9.1f"
               % (r["subfamily"], r["orientation"], r["family"],

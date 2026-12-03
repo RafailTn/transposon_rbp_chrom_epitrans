@@ -19,7 +19,10 @@
 args <- commandArgs(trailingOnly = TRUE)
 # Project root = the parent of src/, wherever this is run from.
 root <- normalizePath(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), ".."))
-res_dir <- if (length(args) >= 1) args[1] else file.path(root, "results")
+# CELL (default K562) picks the libraries; results/ for K562, results/<CELL>/ otherwise.
+cell <- Sys.getenv("CELL", "K562")
+res_dir <- if (length(args) >= 1) args[1] else
+  if (cell == "K562") file.path(root, "results") else file.path(root, "results", cell)
 infile <- file.path(res_dir, "subfamily_counts.tsv")
 
 if (!file.exists(infile)) {
@@ -31,16 +34,31 @@ if (!requireNamespace("DESeq2", quietly = TRUE)) {
 suppressPackageStartupMessages(library(DESeq2))
 
 tab <- read.delim(infile, check.names = FALSE)
-count_cols <- c("K562_chr_Takara_rep1", "K562_chr_Takara_rep2",
-                "K562_cyto_Takara_rep1", "K562_cyto_Takara_rep2")
-missing <- setdiff(count_cols, colnames(tab))
-if (length(missing)) stop("missing columns: ", paste(missing, collapse = ", "))
+# 2 + 2 Takara libraries is the design. A line with one library per fraction
+# (MCF7) gets point estimates only: same size factors, log2FC of normalised
+# counts, lfcSE/pvalue/padj NA -- DESeq2 cannot estimate dispersion from n = 1.
+count_cols <- intersect(paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
+                                   "_cyto_Takara_rep1", "_cyto_Takara_rep2")), colnames(tab))
+frac <- ifelse(grepl("_chr_", count_cols), "chromatin", "cytoplasm")
+if (!all(c("chromatin", "cytoplasm") %in% frac)) stop("need Takara chromatin and cytoplasm columns for ", cell)
+single <- any(table(frac) < 2)
+if (single) cat("one library per fraction: point estimates, no p-values\n")
 
 coldata <- data.frame(
-  fraction = factor(c("chromatin", "chromatin", "cytoplasm", "cytoplasm"),
-                    levels = c("cytoplasm", "chromatin")),
+  fraction = factor(frac, levels = c("cytoplasm", "chromatin")),
   row.names = count_cols
 )
+
+# n = 1 per fraction: log2 ratio of normalised counts (0.5 pseudocount), as a
+# DESeq2-shaped data frame with no test.
+point_lfc <- function(mat, sfs, fraction) {
+  nm <- sweep(mat, 2, sfs, "/")
+  chr <- rowMeans(nm[, fraction == "chromatin", drop = FALSE])
+  cyt <- rowMeans(nm[, fraction == "cytoplasm", drop = FALSE])
+  data.frame(baseMean = rowMeans(nm), log2FoldChange = log2((chr + 0.5) / (cyt + 0.5)),
+             lfcSE = NA_real_, stat = NA_real_, pvalue = NA_real_, padj = NA_real_,
+             row.names = rownames(mat))
+}
 
 out <- list()
 for (orient in c("sense", "antisense")) {
@@ -59,9 +77,14 @@ for (orient in c("sense", "antisense")) {
   if (nrow(mat) < 2) next
 
   dds <- DESeqDataSetFromMatrix(mat, coldata, ~ fraction)
-  dds <- DESeq(dds, quiet = TRUE)
-  r <- results(dds, contrast = c("fraction", "chromatin", "cytoplasm"))
-  df <- as.data.frame(r)
+  if (single) {
+    dds <- estimateSizeFactors(dds)
+    df <- point_lfc(mat, sizeFactors(dds), coldata$fraction)
+  } else {
+    dds <- DESeq(dds, quiet = TRUE)
+    r <- results(dds, contrast = c("fraction", "chromatin", "cytoplasm"))
+    df <- as.data.frame(r)
+  }
   df$subfamily <- rownames(df)
   df$orientation <- orient
   df$family <- sub$family[match(df$subfamily, sub$subfamily)]

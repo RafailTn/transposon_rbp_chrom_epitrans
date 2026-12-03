@@ -26,8 +26,10 @@ Read-through predicts UP ~ BODY ~ DN1 ~ DN2 and J5 ~ J3 ~ JT.
 
 COPY FILTER. Alu >= 280 bp (near full length, so the annotated 5' end is the
 real Alu start where Pol III initiates); context intergenic, intron_opp, or
-intron_same (the last as a read-through POSITIVE control: host pre-mRNA runs
-through those in the Alu's direction); no other TE copy overlapping any
+intron_same (the last as a read-through POSITIVE control in chromatin: host
+pre-mRNA runs through those in the Alu's direction; copies near exons are
+exon_flank in 08, so mature-mRNA reads do not fake read-through in the
+cytoplasm); no other TE copy overlapping any
 flank window (so flank reads are not repeat reads placed at random); DN1 >= 20
 bp and a TTTT found within 300 bp.
 
@@ -37,6 +39,9 @@ Densities are fragments per kb of window, divided by sf_gene.
 
 Writes data/boundary/windows.saf, junctions.saf, counts in work/boundary_counts/,
 and results/boundary_test.tsv.
+
+CELL (default K562) picks which samples are summarised and where the table goes
+(results/ for K562, results/<CELL>/ otherwise); every sample is counted.
 
 Usage: 16_boundary.py [bam_dir] [genome.fa]
 """
@@ -53,7 +58,10 @@ FASTA = sys.argv[2] if len(sys.argv) > 2 else (
     "/mnt/raid1/rafail/aluaca/ref/GRCh38.primary_assembly.genome.fa")
 DATA = os.path.join(ROOT, "data", "boundary")
 CNT = os.path.join(ROOT, "work", "boundary_counts")
-RES = os.path.join(ROOT, "results")
+CELL = os.environ.get("CELL", "K562")
+# Summaries use the <CELL>_* samples only and write to results/ for K562,
+# results/<CELL>/ otherwise (as 06); counting still covers every runs.tsv sample.
+RES = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
 THREADS = os.environ.get("THREADS", "16")
 
 FLANK, MAXTERM, MINLEN, MINDN1 = 200, 300, 280, 20
@@ -221,9 +229,11 @@ def summarise():
             g, n, w, bp = line.rstrip("\n").split("\t")
             ncopy[g] = int(n)
             wlen[g + "|" + w] = int(bp)
-    groups = {"NEB_chrRNA": [s for s in samples() if "chrRNA" in s],
-              "Takara_chromatin": [s for s in samples() if "_chr_Takara" in s],
-              "Takara_cytoplasm": [s for s in samples() if "_cyto_" in s]}
+    mine = [s for s in samples() if s.startswith(CELL + "_")]
+    groups = {"NEB_chrRNA": [s for s in mine if "chrRNA" in s],
+              "Takara_chromatin": [s for s in mine if "_chr_Takara" in s],
+              "Takara_cytoplasm": [s for s in mine if "_cyto_" in s]}
+    groups = {k: v for k, v in groups.items() if v}
     out = open(os.path.join(RES, "boundary_test.tsv"), "w")
     cols = ["lineage", "context", "fraction", "n_copies"] + \
            ["dens_" + w for w in WINDOWS] + ["raw_" + w for w in WINDOWS] + \

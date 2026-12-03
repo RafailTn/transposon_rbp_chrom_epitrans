@@ -36,7 +36,10 @@
 args <- commandArgs(trailingOnly = TRUE)
 # Project root = the parent of src/, wherever this is run from.
 root <- normalizePath(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])), ".."))
-res_dir <- if (length(args) >= 1) args[1] else file.path(root, "results")
+# CELL (default K562) picks the libraries; results/ for K562, results/<CELL>/ otherwise.
+cell <- Sys.getenv("CELL", "K562")
+res_dir <- if (length(args) >= 1) args[1] else
+  if (cell == "K562") file.path(root, "results") else file.path(root, "results", cell)
 family <- if (length(args) >= 2) args[2] else "Alu"
 te <- tolower(family)
 suppressPackageStartupMessages({
@@ -45,8 +48,16 @@ suppressPackageStartupMessages({
 })
 set.seed(1)
 
-libs <- c("K562_chr_Takara_rep1", "K562_chr_Takara_rep2",
-          "K562_cyto_Takara_rep1", "K562_cyto_Takara_rep2")
+# The per-gene model (~ lib + type + aluChr) needs 2 + 2 Takara libraries; with
+# one per fraction (MCF7) it is saturated -- no dispersion, no statistic to rank.
+runs <- read.delim(file.path(root, "config", "runs.tsv"))
+if (!all(paste0(cell, c("_chr_Takara_rep2", "_cyto_Takara_rep2")) %in% runs$sample)) {
+  cat("host-gene test needs 2 + 2 Takara libraries;", cell, "has fewer -- skipped\n")
+  quit(save = "no", status = 0)
+}
+
+libs <- paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
+                   "_cyto_Takara_rep1", "_cyto_Takara_rep2"))
 sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)[libs, "sf_gene"]
 cnt <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", te)), check.names = FALSE)
 ret <- read.delim(file.path(res_dir, sprintf("gene_%s_retention.tsv", te)))

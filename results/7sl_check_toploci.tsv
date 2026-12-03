@@ -1,0 +1,11 @@
+sample	fraction	n_removed	unique_per_million	unique_per_million_without_top	copies_with_unique
+K562_chr_Takara_rep1	chromatin_takara	28	856.3	798.3	8649
+K562_chr_Takara_rep2	chromatin_takara	28	919.5	863.1	10386
+K562_cyto_Takara_rep1	cytoplasm_takara	28	913.0	693.9	5662
+K562_cyto_Takara_rep2	cytoplasm_takara	28	822.5	625.4	3870
+T47D_chr_Takara_rep1	chromatin_takara	28	777.4	758.0	8044
+T47D_chr_Takara_rep2	chromatin_takara	28	1775.7	1755.1	24937
+T47D_cyto_Takara_rep1	cytoplasm_takara	28	125.2	69.8	1077
+T47D_cyto_Takara_rep2	cytoplasm_takara	28	121.3	69.7	998
+MCF7_chr_Takara_rep1	chromatin_takara	28	760.6	736.6	8319
+MCF7_cyto_Takara_rep1	cytoplasm_takara	28	334.6	212.7	2398

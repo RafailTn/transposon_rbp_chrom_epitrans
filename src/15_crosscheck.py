@@ -19,6 +19,10 @@ results/crosscheck_*.tsv.
    per-subfamily sense/antisense ratio agreement (the open question from the
    v1 review).
 
+CELL (default K562) picks the <CELL>_* samples and the default results dirs
+(results/ for K562, results/<CELL>/ otherwise). Check 3 is skipped for a line
+without NEB chrRNA libraries.
+
 Usage: 15_crosscheck.py [results_dir] [results_em_dir]
 (per-copy counts are read from work/counts/, gene counts from work/gene_counts/)
 """
@@ -33,8 +37,10 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-RES = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "results")
-RES_EM = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "results", "em")
+CELL = os.environ.get("CELL", "K562")
+_RES_CELL = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
+RES = sys.argv[1] if len(sys.argv) > 1 else _RES_CELL
+RES_EM = sys.argv[2] if len(sys.argv) > 2 else os.path.join(_RES_CELL, "em")
 GEO = os.path.join(ROOT, "data", "geo_tables")
 GENES = os.path.join(ROOT, "work", "gene_counts")
 COUNTS = os.path.join(ROOT, "work", "counts")
@@ -73,6 +79,8 @@ def geo_tables():
     out = {}
     for path in sorted(glob.glob(os.path.join(GEO, "GSM*.txt.gz"))):
         sample = re.sub(r"^GSM\d+_|\.txt\.gz$", "", os.path.basename(path))
+        if not sample.startswith(CELL + "_"):
+            continue
         d = {}
         with gzip.open(path, "rt") as fh:
             next(fh)
@@ -225,10 +233,13 @@ def check_arms(rows_out):
 
 def check_kits(rows_out):
     rows = read_tsv(os.path.join(RES, "subfamily_counts.tsv"))
-    neb = ("K562_chrRNA_rep1", "K562_chrRNA_rep2")
-    tak = ("K562_chr_Takara_rep1", "K562_chr_Takara_rep2")
+    neb = (CELL + "_chrRNA_rep1", CELL + "_chrRNA_rep2")
+    tak = (CELL + "_chr_Takara_rep1", CELL + "_chr_Takara_rep2")
+    if not rows or neb[0] not in rows[0]:
+        print("== 3. NEB chrRNA vs Takara chromatin: no NEB libraries for %s, skipped" % CELL)
+        return
     print("== 3. NEB chrRNA vs Takara chromatin")
-    for s in neb + tak + ("K562_cyto_Takara_rep1", "K562_cyto_Takara_rep2"):
+    for s in neb + tak + (CELL + "_cyto_Takara_rep1", CELL + "_cyto_Takara_rep2"):
         tot = sum(float(r[s]) for r in rows)
         anti = sum(float(r[s]) for r in rows if r["orientation"] == "antisense")
         print("  %-26s antisense share %.2f" % (s, anti / tot))

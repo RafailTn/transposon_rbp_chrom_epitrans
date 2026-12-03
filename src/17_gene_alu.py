@@ -18,8 +18,9 @@ Per gene, on the gene's strand (-s 2, --countReadPairs):
   ALU     the gene's intron_same Alu copies (copy midpoint inside exactly one
           protein_coding/lncRNA gene body on that strand)
   INTRON  the gene's introns MINUS every TE copy (any family, either strand),
-          minus exons of all gene types and the rDNA mask -- the baseline is
-          non-repeat intronic RNA from the same pre-mRNA
+          minus exons of all gene types widened by EXON_MARGIN (300 bp) on each
+          side, and the rDNA mask -- the baseline is non-repeat intronic RNA
+          from the same pre-mRNA, away from exon edges
 Intronic sequence shared by two same-strand genes is dropped from both.
 
 Writes data/gene_alu/{alu,intron}.saf, counts in work/gene_alu_counts/, and
@@ -30,11 +31,12 @@ OTHER FAMILIES. FAMILY=L1 runs the same test on intron_same L1 copies, into
 data/gene_l1/, work/gene_l1_counts/ and results/gene_l1_counts.tsv. The TE SAF
 ids are <gene>|<lineage> (GROUPS below), so the same counts also give a
 per-lineage table, results/gene_<fam>_group_counts.tsv: per-gene counts are
-too thin for single subfamilies, but lineages hold enough unique reads. The
-Alu run predates this and was counted with plain gene ids, so it has no
-lineage table.
+too thin for single subfamilies, but lineages hold enough unique reads.
 
-Usage: [FAMILY=Alu|L1] 17_gene_alu.py [bam_dir] [gencode.gtf.gz]
+CELL (default K562) picks the samples in the results tables and their folder
+(results/ for K562, results/<CELL>/ otherwise); every sample is counted.
+
+Usage: [CELL=K562] [FAMILY=Alu|L1] 17_gene_alu.py [bam_dir] [gencode.gtf.gz]
 """
 import bisect
 import gzip
@@ -53,8 +55,17 @@ FAMILY = os.environ.get("FAMILY", "Alu")
 TE = FAMILY.lower()                   # file and column prefix: alu, l1
 DATA = os.path.join(ROOT, "data", "gene_%s" % TE)
 CNT = os.path.join(ROOT, "work", "gene_%s_counts" % TE)
-RES = os.path.join(ROOT, "results")
+CELL = os.environ.get("CELL", "K562")
+# Summaries use the <CELL>_* samples only and write to results/ for K562,
+# results/<CELL>/ otherwise (as 06); counting still covers every runs.tsv sample.
+RES = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
 THREADS = os.environ.get("THREADS", "16")
+# bp of intron kept out of the baseline on each side of every exon. Without it the
+# exon-flanking intron pieces carry mature-mRNA reads (unannotated exon extensions,
+# alternative splice sites, retained introns): in the top OXPHOS genes those
+# pieces held 97% of the cytoplasmic "intron" reads and made the baseline look
+# cytoplasmic, inflating the score. Changing it means deleting DATA and CNT.
+EXON_MARGIN = int(os.environ.get("EXON_MARGIN", "300"))
 
 # Lineages per family, as (covariate column, subfamily prefixes). First match
 # wins, so L1PA must precede the L1P catch-all and the L1M* lineages the
@@ -164,7 +175,8 @@ def build():
     masks = {}
     for k in by_cs:
         chrom, strand = k
-        masks[k] = ctx.merge(all_exons.get(k, []) + shared.get(k, []) + te_all.get(chrom, [])
+        masks[k] = ctx.merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
+                             + shared.get(k, []) + te_all.get(chrom, [])
                              + [[a, b] for mc, a, b in ctx.RDNA_MASK if mc == chrom])
     mstarts = {k: [x[0] for x in v] for k, v in masks.items()}
     cov = open(os.path.join(DATA, "covariates.tsv"), "w")
@@ -218,7 +230,7 @@ def read_fc(path):
 
 
 def assemble():
-    ss = samples()
+    ss = [s for s in samples() if s.startswith(CELL + "_")]
     # TE ids are <gene>|<lineage>; the per-gene table sums lineages. A fragment
     # spanning two adjacent copies of different lineages in one gene is
     # ambiguous to featureCounts and left out, a small loss beside unique-only.

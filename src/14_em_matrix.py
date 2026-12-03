@@ -20,7 +20,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 CNT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts_em")
-RES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "results", "em")
 
 _spec = importlib.util.spec_from_file_location(
     "enrich", os.path.join(HERE, "06_enrich_chrrna.py"))
@@ -29,6 +28,8 @@ _argv, sys.argv = sys.argv, sys.argv[:1]
 _spec.loader.exec_module(enrich)
 sys.argv = _argv
 SAMPLES = [s for s, _, _ in enrich.SAMPLES]
+# results/ for K562, results/<CELL>/ otherwise (CELL env, see 06).
+RES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(enrich.RES_CELL, "em")
 
 
 def read_cnt(path):

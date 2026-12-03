@@ -15,7 +15,9 @@ Levels, highest priority first:
 
     utr3      inside a 3'UTR (GENCODE 'UTR' lying 3' of its transcript's CDS)
     exon      inside any other exon
-    intron    inside a gene body but not an exon
+    intron       inside a gene body but not an exon
+    exon_flank   would be intron, but the copy comes within EXON_MARGIN of an
+                 exon of any gene type on either strand
     intergenic
 
 Each non-intergenic level is suffixed _same or _opp: whether the host feature
@@ -28,8 +30,9 @@ TE in its own direction.
 Writes:
   data/te_context.tsv      gene_id  context
   data/gencode_intron.saf  per-strand merged intronic intervals (gene body minus
-                           exons of all gene types on that strand; primary
-                           chromosomes only; rDNA masked), for 09_gene_count.sh
+                           exons of all gene types on that strand, each widened
+                           by EXON_MARGIN; primary chromosomes only; rDNA
+                           masked), for 09_gene_count.sh
 
 Usage: 08_context.py [gencode.gtf.gz] [datadir]
 """
@@ -54,6 +57,16 @@ GENE_TYPES = {"protein_coding", "lncRNA"}
 # all intronic fragments and flattened the intron baseline to log2FC ~0.
 # Unplaced/alt contigs are dropped wholesale for the same reason.
 RDNA_MASK = [("chr21", 8000000, 8500000)]
+
+# bp of intron next to every exon kept out of the intron SAF, as in 17. Those
+# flanks carry mature-mRNA reads (unannotated exon extensions, alternative splice
+# sites, retained introns, fragments overhanging an exon end); without the margin
+# they were most of the cytoplasmic "intron" fragments and pulled the baseline
+# toward the cytoplasm. Intronic TE copies within the margin carry the same
+# reads (30-50% of cytoplasmic intronic TE fragments for 9-19% of copies), so
+# they get their own context, exon_flank, and intron_* TEs are compared with a
+# baseline cleaned the same way.
+EXON_MARGIN = int(os.environ.get("EXON_MARGIN", "300"))
 
 
 def attr(attrs, name):
@@ -157,6 +170,20 @@ def main():
             utr3[(chrom, strand)].append([s, e])
 
     idx_utr3, idx_exon, idx_gene = Index(utr3), Index(exons), Index(genes)
+    # Exons of all gene types on both strands (antisense reads of a TE are
+    # sense reads of an opposite-strand exon), for the exon_flank test.
+    flank = {}
+    for (chrom, _), v in all_exons.items():
+        flank.setdefault(chrom, []).extend(v)
+    flank = {c: merge(v) for c, v in flank.items()}
+    flank_st = {c: [x[0] for x in v] for c, v in flank.items()}
+
+    def near_exon(chrom, s, e):
+        st = flank_st.get(chrom)
+        if not st:
+            return False
+        i = bisect.bisect_right(st, e + EXON_MARGIN) - 1
+        return i >= 0 and flank[chrom][i][1] >= s - EXON_MARGIN
 
     flip = {"+": "-", "-": "+"}
     tally = defaultdict(int)
@@ -175,12 +202,14 @@ def main():
                 if same or opp:
                     ctx = name + ("_same" if same else "_opp")
                     break
+            if ctx.startswith("intron") and near_exon(chrom, int(s), int(e)):
+                ctx = "exon_flank" + ctx[len("intron"):]
             tally[ctx] += 1
             out.write("%s\t%s\n" % (gid, ctx))
     out.close()
 
-    # Introns: gene body minus every exon on the same strand, so an intron of
-    # one isoform that is an exon of another counts as exon.
+    # Introns: gene body minus every exon (plus EXON_MARGIN) on the same strand,
+    # so an intron of one isoform that is an exon of another counts as exon.
     saf = open(os.path.join(DATA, "gencode_intron.saf"), "w")
     saf.write("GeneID\tChr\tStart\tEnd\tStrand\n")
     n = 0
@@ -189,7 +218,8 @@ def main():
         if not chrom.startswith("chr") or chrom == "chrM":
             continue
         name = "intron_plus" if strand == "+" else "intron_minus"
-        mask = merge(all_exons.get(k, []) + [[ms, me] for mc, ms, me in RDNA_MASK if mc == chrom])
+        mask = merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
+                     + [[ms, me] for mc, ms, me in RDNA_MASK if mc == chrom])
         for s, e in subtract(merge(genes[k]), mask):
             saf.write("%s\t%s\t%d\t%d\t%s\n" % (name, chrom, s, e, strand))
             n += 1
