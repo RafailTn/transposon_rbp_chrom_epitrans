@@ -5,11 +5,11 @@ geo_genes	T47D_cyto_Takara_rep1	pearson_logcpm	0.9715
 geo_genes	T47D_cyto_Takara_rep2	pearson_logcpm	0.9726
 geo_L1_abundance	T47D_chr_Takara_rep1	spearman	0.9975
 geo_L1_abundance	T47D_chr_Takara_rep2	spearman	0.9998
-geo_L1_abundance	T47D_cyto_Takara_rep1	spearman	0.9690
-geo_L1_abundance	T47D_cyto_Takara_rep2	spearman	0.9563
-geo_L1_retention	all	spearman	0.9654
+geo_L1_abundance	T47D_cyto_Takara_rep1	spearman	0.9552
+geo_L1_abundance	T47D_cyto_Takara_rep2	spearman	0.9581
+geo_L1_retention	all	spearman	0.9522
 geo_L1_retention	all	sign_agreement	1.0000
-arms	sense	pearson_lfc	0.8767
+arms	sense	pearson_lfc	0.8772
 arms	sense	n_delta_gt1	25
-arms	antisense	pearson_lfc	0.7220
-arms	antisense	n_delta_gt1	31
+arms	antisense	pearson_lfc	0.7154
+arms	antisense	n_delta_gt1	30

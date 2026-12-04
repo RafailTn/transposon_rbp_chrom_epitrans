@@ -18,9 +18,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 BAMDIR="${1:-$ROOT/work/bam_multi}"
 OUT="${2:-$ROOT/work/counts_em}"
-GENE_GTF="${GENE_GTF:-/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz}"
+GENE_GTF="${GENE_GTF:-$GTF}"
 TECOUNT="${TECOUNT:-$ROOT/deps_chrrna/.pixi/envs/em/bin/TEcount}"
 EMSTRAND_DEFAULT="${EMSTRAND_DEFAULT:-reverse}"
 JOBS="${JOBS:-6}"

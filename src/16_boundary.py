@@ -51,11 +51,12 @@ import subprocess
 import sys
 from collections import defaultdict
 
+import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "bam")
-FASTA = sys.argv[2] if len(sys.argv) > 2 else (
-    "/mnt/raid1/rafail/aluaca/ref/GRCh38.primary_assembly.genome.fa")
+FASTA = sys.argv[2] if len(sys.argv) > 2 else paths.GENOME_FA
 DATA = os.path.join(ROOT, "data", "boundary")
 CNT = os.path.join(ROOT, "work", "boundary_counts")
 CELL = os.environ.get("CELL", "K562")

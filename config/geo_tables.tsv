@@ -1,0 +1,13 @@
+sample	gsm	url
+K562_chrRNA_rep1	GSM8967189	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967189/suppl/GSM8967189_K562_chrRNA_rep1.txt.gz
+K562_chrRNA_rep2	GSM8967190	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967190/suppl/GSM8967190_K562_chrRNA_rep2.txt.gz
+K562_chr_Takara_rep1	GSM8967220	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967220/suppl/GSM8967220_K562_chr_Takara_rep1.txt.gz
+K562_chr_Takara_rep2	GSM8967221	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967221/suppl/GSM8967221_K562_chr_Takara_rep2.txt.gz
+K562_cyto_Takara_rep1	GSM8967222	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967222/suppl/GSM8967222_K562_cyto_Takara_rep1.txt.gz
+K562_cyto_Takara_rep2	GSM8967223	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967223/suppl/GSM8967223_K562_cyto_Takara_rep2.txt.gz
+MCF7_chr_Takara_rep1	GSM8967214	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967214/suppl/GSM8967214_MCF7_chr_Takara_rep1.txt.gz
+MCF7_cyto_Takara_rep1	GSM8967215	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967215/suppl/GSM8967215_MCF7_cyto_Takara_rep1.txt.gz
+T47D_chr_Takara_rep1	GSM8967216	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967216/suppl/GSM8967216_T47D_chr_Takara_rep1.txt.gz
+T47D_chr_Takara_rep2	GSM8967217	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967217/suppl/GSM8967217_T47D_chr_Takara_rep2.txt.gz
+T47D_cyto_Takara_rep1	GSM8967218	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967218/suppl/GSM8967218_T47D_cyto_Takara_rep1.txt.gz
+T47D_cyto_Takara_rep2	GSM8967219	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967219/suppl/GSM8967219_T47D_cyto_Takara_rep2.txt.gz

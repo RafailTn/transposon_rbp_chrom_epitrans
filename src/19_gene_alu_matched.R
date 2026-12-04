@@ -15,12 +15,17 @@
 #      expression (chromatin x cytoplasm, 5 x 5) crossed with gene-length
 #      tertiles. A gene scores high only by beating its expression peers.
 #
-#   2. MATCHED CONTROLS for named candidate sets (top raw hits from 18, plus
-#      TGF-beta and OXPHOS): each member gets its K nearest non-members in
+#   2. MATCHED CONTROLS for every Hallmark set (the pre-specified family of
+#      tests), plus a few named non-Hallmark candidates that are reported as
+#      exploratory (padj NA): each member gets its K nearest non-members in
 #      (log chromatin expr, log cytoplasm expr, log gene length), standardised;
 #      the set's mean statistic is compared with the mean over matched controls,
 #      and an empirical p-value comes from redrawing one control per member
 #      10,000 times.
+#
+# BH runs over the Hallmark sets only. An earlier version tested 12 sets picked
+# after looking at 18's raw GSEA (TGF-beta among them) and ran BH over those;
+# BH over a data-selected list does not control the FDR.
 #
 # Writes results/gene_alu_gsea_matched.tsv and results/gene_alu_matched_sets.tsv.
 #
@@ -42,6 +47,10 @@ res_dir <- if (length(args) >= 1) args[1] else
   if (cell == "K562") file.path(root, "results") else file.path(root, "results", cell)
 family <- if (length(args) >= 2) args[2] else "Alu"
 te <- tolower(family)
+# File tag: channel and arm from 17 (CHANNEL, ARM env); columns keep the te prefix.
+chan <- Sys.getenv("CHANNEL", "host_same")
+arm <- Sys.getenv("ARM", "")
+tag <- paste0(te, if (chan == "host_same") "" else paste0("_", chan), if (arm == "") "" else paste0("_", arm))
 suppressPackageStartupMessages({
   library(fgsea)
   library(msigdbr)
@@ -59,8 +68,8 @@ if (!all(paste0(cell, c("_chr_Takara_rep2", "_cyto_Takara_rep2")) %in% runs$samp
 libs <- paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
                    "_cyto_Takara_rep1", "_cyto_Takara_rep2"))
 sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)[libs, "sf_gene"]
-cnt <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", te)), check.names = FALSE)
-ret <- read.delim(file.path(res_dir, sprintf("gene_%s_retention.tsv", te)))
+cnt <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", tag)), check.names = FALSE)
+ret <- read.delim(file.path(res_dir, sprintf("gene_%s_retention.tsv", tag)))
 ret <- ret[!is.na(ret$stat), ]
 d <- merge(ret, cnt, by = c("gene_id", "gene_name", paste0("n_", te)))
 nexpr <- sweep(as.matrix(d[, paste0("expr_", libs)]), 2, sf, "/")
@@ -119,7 +128,7 @@ for (which in c("z_expr", "z_joint")) {
 gs <- do.call(rbind, all_res)
 gs <- gs[order(gs$statistic, gs$collection, gs$padj), ]
 write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge")],
-            file.path(res_dir, sprintf("gene_%s_gsea_matched.tsv", te)), sep = "\t", quote = FALSE, row.names = FALSE)
+            file.path(res_dir, sprintf("gene_%s_gsea_matched.tsv", tag)), sep = "\t", quote = FALSE, row.names = FALSE)
 for (which in c("z_expr", "z_joint")) {
   for (coll in names(sets)) {
     x <- gs[gs$statistic == which & gs$collection == coll & !is.na(gs$padj), ]
@@ -139,7 +148,7 @@ cand <- c("HALLMARK_MYC_TARGETS_V1", "HALLMARK_OXIDATIVE_PHOSPHORYLATION",
           "HALLMARK_UV_RESPONSE_DN", "GOBP_TRANSLATION", "GOBP_RNA_SPLICING",
           "GOBP_RIBOSOME_BIOGENESIS", "REACTOME_MRNA_SPLICING")
 pool <- c(sets$H, sets$GOBP, sets$REACTOME)
-if (family != "Alu") cand <- union(cand, names(sets$H))
+cand <- union(names(sets$H), cand)
 X <- scale(as.matrix(d[, c("x_chr", "x_cyto", "x_len")]))
 K <- 10
 B <- 10000
@@ -165,12 +174,15 @@ for (nm in cand) {
   cat(sprintf("  %-38s %4d %8.2f %8.2f %+7.2f %9.4f\n", substr(nm, 1, 38), length(mem), ms, mc, ms - mc, p))
 }
 ms_tab <- do.call(rbind, rows)
-ms_tab$padj <- p.adjust(ms_tab$p_emp, "BH")
-write.table(ms_tab, file.path(res_dir, sprintf("gene_%s_matched_sets.tsv", te)), sep = "\t", quote = FALSE, row.names = FALSE)
+ms_tab$prespecified <- ms_tab$set %in% names(sets$H)
+ms_tab$padj <- NA_real_
+ms_tab$padj[ms_tab$prespecified] <- p.adjust(ms_tab$p_emp[ms_tab$prespecified], "BH")
+ms_tab <- ms_tab[order(!ms_tab$prespecified, ms_tab$p_emp), ]
+write.table(ms_tab, file.path(res_dir, sprintf("gene_%s_matched_sets.tsv", tag)), sep = "\t", quote = FALSE, row.names = FALSE)
 
 # Per-lineage stratified GSEA: each lineage's genes ranked only against
 # lineage-mates of similar expression and length.
-gfile <- file.path(res_dir, sprintf("gene_%s_group_retention.tsv", te))
+gfile <- file.path(res_dir, sprintf("gene_%s_group_retention.tsv", tag))
 if (file.exists(gfile)) {
   gret <- read.delim(gfile)
   gret <- gret[!is.na(gret$stat), ]
@@ -199,7 +211,7 @@ if (file.exists(gfile)) {
   gg <- do.call(rbind, gall)
   gg <- gg[order(gg$group, gg$collection, gg$padj), ]
   write.table(gg[, c("group", "n_genes", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge")],
-              file.path(res_dir, sprintf("gene_%s_group_gsea_matched.tsv", te)),
+              file.path(res_dir, sprintf("gene_%s_group_gsea_matched.tsv", tag)),
               sep = "\t", quote = FALSE, row.names = FALSE)
   cat("\n== per-lineage z_joint GSEA (padj<0.25 shown)\n")
   for (g in unique(gg$group)) {

@@ -16,12 +16,20 @@
 #
 # Expect a lopsided ratio (>5x). Anything near 1:1 means the library is
 # effectively unstranded, and the sense/antisense split cannot be made at all.
+#
+# The minority share over these exons is also the library's strand bleed-through:
+# the fraction of a transcript's reads that land on the wrong strand. It is
+# written to results/strandedness.tsv (antisense_frac), because antisense TE
+# signal inside a heavily transcribed host is partly bleed-through of host reads
+# and has to be read against it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 
 BAMDIR="${1:-$ROOT/work/bam}"
 WORK="${2:-$ROOT/work/strand_check}"
+TSV="${3:-$ROOT/results/strandedness.tsv}"
 THREADS="${THREADS:-8}"
 
 command -v featureCounts >/dev/null || { echo "missing featureCounts (subread)" >&2; exit 1; }
@@ -38,6 +46,8 @@ EEF1A1_minus	chr6	73515750	73523797	-
 EOF
 
 printf "%-26s %10s %10s   %s\n" "sample" "s=1" "s=2" "verdict"
+mkdir -p "$(dirname "$TSV")"
+printf "sample\ts1\ts2\tstrand\tantisense_frac\n" > "$TSV"
 for bam in "$BAMDIR"/*.Aligned.sortedByCoord.out.bam; do
     s=$(basename "$bam" .Aligned.sortedByCoord.out.bam)
     for strand in 1 2; do
@@ -56,6 +66,9 @@ for bam in "$BAMDIR"/*.Aligned.sortedByCoord.out.bam; do
         else          { printf "use -s 2  (%.1fx)", r }
     }')
     printf "%-26s %10s %10s   %s\n" "$s" "$c1" "$c2" "$verdict"
+    awk -v s="$s" -v a="$c1" -v b="$c2" 'BEGIN{
+        t = a + b; printf "%s\t%d\t%d\t%s\t%.5f\n", s, a, b, (a > b ? 1 : 2),
+        (t ? ((a < b ? a : b) / t) : -1) }' >> "$TSV"
 done
 
 echo

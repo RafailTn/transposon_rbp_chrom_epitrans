@@ -29,7 +29,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IDX="${1:-$ROOT/data}"
+source "$ROOT/src/paths.sh"
+IDX="${1:-$STAR_INDEX}"
 FQ="${2:-$ROOT/work/fastq_trimmed}"
 OUT="${3:-$ROOT/work/bam}"
 THREADS="${THREADS:-16}"
@@ -37,8 +38,10 @@ THREADS="${THREADS:-16}"
 command -v STAR >/dev/null || { echo "missing STAR" >&2; exit 1; }
 mkdir -p "$OUT"
 
+# SAMPLES (extended regex, default all) restricts the run, e.g. for 25_len_equalise.sh.
 tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout; do
     [ -z "${sample:-}" ] && continue
+    [[ "$sample" =~ ${SAMPLES:-.} ]] || continue
     bam="$OUT/${sample}.Aligned.sortedByCoord.out.bam"
     if [ -s "$bam" ]; then
         echo "== $sample already aligned, skipping"

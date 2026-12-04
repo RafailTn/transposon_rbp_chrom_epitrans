@@ -24,16 +24,15 @@ to te_copy_key.tsv. Encoding the subfamily into GeneID would mean parsing it bac
 out of featureCounts output, and the project already has a scar from
 delimiter-packed identifiers (see the pipe-delimited GTF attribute trap).
 
-Usage: make_saf.py <gtf> [outdir]
+Usage: make_saf.py [gtf, default $TE_GTF from src/paths.py] [outdir, default data/]
 """
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-if len(sys.argv) < 2:
-    sys.exit("usage: make_saf.py <hg38_L1_Alu_SVA_canonical.gtf> [outdir]")
-GTF = sys.argv[1]
+import paths  # noqa: E402
+GTF = sys.argv[1] if len(sys.argv) > 1 else paths.TE_GTF
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "data")
 
 FLIP = {"+": "-", "-": "+"}

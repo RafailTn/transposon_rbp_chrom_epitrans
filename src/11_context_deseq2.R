@@ -14,10 +14,28 @@
 #     compositional on its own and erase exactly the between-context shift
 #     this split exists to show. Both 'te' and 'gene' factors are reported.
 #
-# For intron_* contexts, delta_vs_intron = log2FC - log2(chromatin/cytoplasm of
-# all host-intron fragments, under the same size factors): positive means the TE
-# is retained MORE than the introns around it, i.e. beyond what host pre-mRNA
-# would explain.
+# For intron_* contexts, delta_vs_intron = log2FC(TE) - log2FC(baseline), where
+# the baseline is a pooled intron row fitted IN THE SAME MODEL, so it gets a
+# standard error and delta gets a Wald test (delta_se, delta_p, delta_padj; BH
+# within each model). The baseline matches the read channel:
+#
+#   host-strand channel   (sense of intron_same, antisense of intron_opp)
+#       -> 'intron'       host-intron fragments on the host strand
+#   host-opposite channel (sense of intron_opp, antisense of intron_same)
+#       -> 'intron_anti'  fragments antisense to host introns, away from
+#                         opposite-strand genes (08/09)
+#
+# Earlier versions subtracted the host-strand ratio from every channel, which
+# compared host-opposite reads with host pre-mRNA.
+#
+# READ THIS BEFORE QUOTING delta. The baseline pools ALL introns genome-wide, so
+# it is dominated by highly expressed genes; it is not matched to the genes that
+# host a given subfamily. L1 sits in long, lowly expressed genes and Alu in
+# short, highly expressed ones, so this baseline alone moves L1 up and Alu down.
+# The per-gene test (17/18, own-gene introns, unique reads) is the matched
+# measurement; delta here is descriptive. Context labels for multimapping reads
+# are random (see 05): read context results from the unique arm
+# (results[/<CELL>]/unique/, from work/counts_unique).
 #
 # Usage: Rscript 11_context_deseq2.R [results_dir]
 
@@ -49,12 +67,22 @@ pooled$context <- "all"
 tab <- rbind(tab[, c("subfamily", "orientation", "context", "family", count_cols)],
              pooled[, c("subfamily", "orientation", "context", "family", count_cols)])
 
+# Which intron baseline matches a (context, orientation) read channel.
+baseline_of <- function(ctx, orient) {
+  if (!startsWith(ctx, "intron")) return(NA_character_)
+  host_strand <- (ctx == "intron_same") == (orient == "sense")
+  if (host_strand) "intron" else "intron_anti"
+}
+BROW <- "__intron_baseline__"
+
 out <- list()
 for (norm in c("te", "gene")) {
   s <- sf[count_cols, paste0("sf_", norm)]
-  ni <- sf[count_cols, "intron"] / s
-  intron_lfc <- log2(mean(ni[fraction == "chromatin"]) / mean(ni[fraction == "cytoplasm"]))
-  cat(sprintf("[%s] host-intron log2(chromatin/cytoplasm) = %.3f\n", norm, intron_lfc))
+  for (b in c("intron", "intron_anti")) {
+    ni <- sf[count_cols, b] / s
+    cat(sprintf("[%s] %s log2(chromatin/cytoplasm) = %.3f\n", norm, b,
+                log2(mean(ni[fraction == "chromatin"]) / mean(ni[fraction == "cytoplasm"]))))
+  }
   for (orient in c("sense", "antisense")) {
     for (ctx in unique(tab$context)) {
       sub <- tab[tab$orientation == orient & tab$context == ctx, , drop = FALSE]
@@ -64,6 +92,12 @@ for (norm in c("te", "gene")) {
       keep <- rowSums(mat) >= 10
       if (sum(keep) < 2) next
       mat <- mat[keep, , drop = FALSE]
+      base <- baseline_of(ctx, orient)
+      if (!is.na(base)) {
+        brow <- matrix(as.integer(sf[count_cols, base]), nrow = 1,
+                       dimnames = list(BROW, count_cols))
+        mat <- rbind(mat, brow)
+      }
       if (single) {
         nm <- sweep(mat, 2, s, "/")
         chr <- rowMeans(nm[, fraction == "chromatin", drop = FALSE])
@@ -77,12 +111,29 @@ for (norm in c("te", "gene")) {
         dds <- DESeq(dds, quiet = TRUE, fitType = if (nrow(mat) < 30) "mean" else "parametric")
         df <- as.data.frame(results(dds, contrast = c("fraction", "chromatin", "cytoplasm")))
       }
+      df$baseline <- base
+      df$baseline_lfc <- NA_real_
+      df$delta_vs_intron <- NA_real_
+      df$delta_se <- NA_real_
+      df$delta_p <- NA_real_
+      df$delta_padj <- NA_real_
+      if (!is.na(base)) {
+        b <- df[BROW, ]
+        df <- df[rownames(df) != BROW, , drop = FALSE]
+        df$baseline_lfc <- b$log2FoldChange
+        df$delta_vs_intron <- df$log2FoldChange - b$log2FoldChange
+        if (!single) {
+          df$delta_se <- sqrt(df$lfcSE^2 + b$lfcSE^2)
+          z <- df$delta_vs_intron / df$delta_se
+          df$delta_p <- 2 * pnorm(-abs(z))
+          df$delta_padj <- p.adjust(df$delta_p, "BH")
+        }
+      }
       df$subfamily <- rownames(df)
       df$family <- sub$family[match(df$subfamily, sub$subfamily)]
       df$orientation <- orient
       df$context <- ctx
       df$norm <- norm
-      df$delta_vs_intron <- if (startsWith(ctx, "intron")) df$log2FoldChange - intron_lfc else NA
       out[[length(out) + 1]] <- df
     }
   }
@@ -90,7 +141,8 @@ for (norm in c("te", "gene")) {
 
 res <- do.call(rbind, out)
 cols <- c("norm", "context", "orientation", "subfamily", "family", "baseMean",
-          "log2FoldChange", "lfcSE", "pvalue", "padj", "delta_vs_intron")
+          "log2FoldChange", "lfcSE", "pvalue", "padj", "baseline", "baseline_lfc",
+          "delta_vs_intron", "delta_se", "delta_p", "delta_padj")
 res <- res[order(res$norm, res$context, res$orientation, -res$log2FoldChange), cols]
 outfile <- file.path(res_dir, "chromatin_retention_context.tsv")
 write.table(res, outfile, sep = "\t", quote = FALSE, row.names = FALSE)
@@ -98,6 +150,7 @@ cat("wrote ", outfile, "\n\n", sep = "")
 
 # Family-level summary: median log2FC and significant up/down, per cell.
 sig <- !is.na(res$padj) & res$padj < 0.05
+dsig <- !is.na(res$delta_padj) & res$delta_padj < 0.05
 cells <- split(seq_len(nrow(res)), res[, c("norm", "context", "orientation", "family")], drop = TRUE)
 summ <- do.call(rbind, lapply(cells, function(i) {
   r <- res[i[1], ]
@@ -106,7 +159,9 @@ summ <- do.call(rbind, lapply(cells, function(i) {
              up = if (single) NA else sum(sig[i] & res$log2FoldChange[i] > 0),
              down = if (single) NA else sum(sig[i] & res$log2FoldChange[i] < 0),
              med_lfc = round(median(res$log2FoldChange[i]), 2),
-             med_delta_intron = round(median(res$delta_vs_intron[i]), 2))
+             med_delta_intron = round(median(res$delta_vs_intron[i]), 2),
+             delta_up = if (single) NA else sum(dsig[i] & res$delta_vs_intron[i] > 0),
+             delta_down = if (single) NA else sum(dsig[i] & res$delta_vs_intron[i] < 0))
 }))
 summ <- summ[order(summ$norm, summ$family, summ$orientation, summ$context), ]
 write.table(summ, file.path(res_dir, "chromatin_retention_context_summary.tsv"),

@@ -29,6 +29,10 @@ TE in its own direction.
 
 Writes:
   data/te_context.tsv      gene_id  context
+  data/gencode_intron_anti.saf  the same intervals minus every gene body on the
+                           OPPOSITE strand, for the host-opposite baseline (see
+                           11): reads antisense to a host intron there can only
+                           be non-host transcription, not another gene's pre-mRNA
   data/gencode_intron.saf  per-strand merged intronic intervals (gene body minus
                            exons of all gene types on that strand, each widened
                            by EXON_MARGIN; primary chromosomes only; rDNA
@@ -42,10 +46,11 @@ import os
 import sys
 from collections import defaultdict
 
+import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-GTF = sys.argv[1] if len(sys.argv) > 1 else (
-    "/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz")
+GTF = sys.argv[1] if len(sys.argv) > 1 else paths.GTF
 DATA = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "data")
 KEY = os.path.join(DATA, "te_copy_key.tsv")
 
@@ -223,6 +228,26 @@ def main():
         for s, e in subtract(merge(genes[k]), mask):
             saf.write("%s\t%s\t%d\t%d\t%s\n" % (name, chrom, s, e, strand))
             n += 1
+    saf.close()
+
+    # Host-opposite baseline: the same intronic intervals with every gene body on
+    # the other strand removed. Counted with the strand flipped (09), it gives RNA
+    # running antisense to host introns where no annotated gene runs that way --
+    # the baseline for the host-opposite read channel of intronic TEs.
+    saf = open(os.path.join(DATA, "gencode_intron_anti.saf"), "w")
+    saf.write("GeneID\tChr\tStart\tEnd\tStrand\n")
+    na = 0
+    for k in sorted(genes):
+        chrom, strand = k
+        if not chrom.startswith("chr") or chrom == "chrM":
+            continue
+        name = "intron_plus" if strand == "+" else "intron_minus"
+        mask = merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
+                     + [[ms, me] for mc, ms, me in RDNA_MASK if mc == chrom]
+                     + [list(x) for x in genes.get((chrom, flip[strand]), [])])
+        for s, e in subtract(merge(genes[k]), mask):
+            saf.write("%s\t%s\t%d\t%d\t%s\n" % (name, chrom, s, e, strand))
+            na += 1
     saf.close()
 
     total = sum(tally.values())

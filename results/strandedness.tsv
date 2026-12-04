@@ -1,0 +1,13 @@
+sample	s1	s2	strand	antisense_frac
+K562_chrRNA_rep1	37	29966	2	0.00123
+K562_chrRNA_rep2	16	19071	2	0.00084
+K562_chr_Takara_rep1	510	11817	2	0.04137
+K562_chr_Takara_rep2	584	12698	2	0.04397
+K562_cyto_Takara_rep1	4585	89861	2	0.04855
+K562_cyto_Takara_rep2	2427	48195	2	0.04794
+MCF7_chr_Takara_rep1	1230	16620	2	0.06891
+MCF7_cyto_Takara_rep1	16203	240072	2	0.06323
+T47D_chr_Takara_rep1	498	6102	2	0.07545
+T47D_chr_Takara_rep2	515	6031	2	0.07867
+T47D_cyto_Takara_rep1	17136	186679	2	0.08408
+T47D_cyto_Takara_rep2	13592	144829	2	0.08580

@@ -35,16 +35,18 @@ import sys
 
 import numpy as np
 
+import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 CELL = os.environ.get("CELL", "K562")
 _RES_CELL = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
 RES = sys.argv[1] if len(sys.argv) > 1 else _RES_CELL
 RES_EM = sys.argv[2] if len(sys.argv) > 2 else os.path.join(_RES_CELL, "em")
-GEO = os.path.join(ROOT, "data", "geo_tables")
+GEO = paths.GEO_DIR
 GENES = os.path.join(ROOT, "work", "gene_counts")
 COUNTS = os.path.join(ROOT, "work", "counts")
-GTF = "/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz"
+GTF = paths.GTF
 FL_MIN = 5000
 
 

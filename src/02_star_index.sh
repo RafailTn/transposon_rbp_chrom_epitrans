@@ -9,15 +9,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 
-GENOME_FA="${1:?usage: 02_star_index.sh <hg38.fa> [outdir, default data/]}"
-IDX="${2:-$ROOT/data}"
+# Defaults from src/paths.sh: $GENOME_FA (00_refs.sh) and $STAR_INDEX.
+GENOME_FA="${1:-$GENOME_FA}"
+IDX="${2:-$STAR_INDEX}"
+[ -s "$GENOME_FA" ] || { echo "missing $GENOME_FA -- run 00_refs.sh first" >&2; exit 1; }
 THREADS="${THREADS:-16}"
 
 command -v STAR >/dev/null || { echo "missing STAR" >&2; exit 1; }
 
 mkdir -p "$IDX"
 STAR --runMode genomeGenerate \
+     --outTmpDir "$TMPDIR/star_index_$$" \
      --runThreadN "$THREADS" \
      --genomeDir "$IDX" \
      --genomeFastaFiles "$GENOME_FA"

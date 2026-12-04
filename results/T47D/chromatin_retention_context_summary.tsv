@@ -1,121 +1,121 @@
-norm	family	orientation	context	n	up	down	med_lfc	med_delta_intron
-gene	Alu	antisense	all	47	47	0	3.34	NA
-gene	Alu	antisense	exon_flank_opp	45	36	0	3.16	NA
-gene	Alu	antisense	exon_flank_same	41	36	0	3.2	NA
-gene	Alu	antisense	exon_opp	39	28	1	1.67	NA
-gene	Alu	antisense	exon_same	35	24	0	2.59	NA
-gene	Alu	antisense	intergenic	44	38	0	3.96	NA
-gene	Alu	antisense	intron_opp	47	47	0	4.84	0.55
-gene	Alu	antisense	intron_same	46	42	0	4.7	0.41
-gene	Alu	antisense	utr3_opp	37	6	14	-0.25	NA
-gene	Alu	antisense	utr3_same	28	3	0	0.81	NA
-gene	Alu	sense	all	47	45	0	3.19	NA
-gene	Alu	sense	exon_flank_opp	42	27	0	3.22	NA
-gene	Alu	sense	exon_flank_same	46	34	0	3.17	NA
-gene	Alu	sense	exon_opp	37	25	0	2.85	NA
-gene	Alu	sense	exon_same	40	32	2	2.22	NA
-gene	Alu	sense	intergenic	47	33	0	3.01	NA
-gene	Alu	sense	intron_opp	46	37	0	4.24	-0.06
-gene	Alu	sense	intron_same	47	45	0	4.58	0.29
-gene	Alu	sense	utr3_opp	30	18	0	1.25	NA
-gene	Alu	sense	utr3_same	40	1	17	-0.42	NA
-gene	L1	antisense	all	127	125	0	5.01	NA
-gene	L1	antisense	exon_flank_opp	119	110	0	4.29	NA
-gene	L1	antisense	exon_flank_same	111	103	1	4.62	NA
-gene	L1	antisense	exon_opp	109	96	1	3.2	NA
-gene	L1	antisense	exon_same	102	91	0	4.95	NA
-gene	L1	antisense	intergenic	126	119	2	5.29	NA
-gene	L1	antisense	intron_opp	126	126	0	6.26	1.97
-gene	L1	antisense	intron_same	126	124	0	6.11	1.82
-gene	L1	antisense	utr3_opp	100	62	5	1.73	NA
-gene	L1	antisense	utr3_same	75	36	0	4.07	NA
-gene	L1	sense	all	127	126	0	5.7	NA
-gene	L1	sense	exon_flank_opp	117	92	0	4.94	NA
-gene	L1	sense	exon_flank_same	118	111	3	5.43	NA
-gene	L1	sense	exon_opp	103	86	0	4.63	NA
-gene	L1	sense	exon_same	108	92	0	3.14	NA
-gene	L1	sense	intergenic	125	120	0	5.83	NA
-gene	L1	sense	intron_opp	127	125	0	6.04	1.75
-gene	L1	sense	intron_same	126	125	0	7.04	2.75
-gene	L1	sense	utr3_opp	77	58	0	4.21	NA
-gene	L1	sense	utr3_same	101	73	4	2.41	NA
-gene	SVA	antisense	all	6	6	0	4.3	NA
-gene	SVA	antisense	exon_flank_opp	6	6	0	3.84	NA
-gene	SVA	antisense	exon_flank_same	6	6	0	4.09	NA
-gene	SVA	antisense	exon_opp	5	4	0	4.48	NA
-gene	SVA	antisense	exon_same	6	5	0	3.57	NA
-gene	SVA	antisense	intergenic	6	6	0	3.8	NA
-gene	SVA	antisense	intron_opp	6	6	0	5.08	0.78
-gene	SVA	antisense	intron_same	6	6	0	5.07	0.78
-gene	SVA	antisense	utr3_opp	4	2	0	1.69	NA
-gene	SVA	antisense	utr3_same	4	1	0	1.42	NA
-gene	SVA	sense	all	6	6	0	2.26	NA
-gene	SVA	sense	exon_flank_opp	6	6	0	3.2	NA
-gene	SVA	sense	exon_flank_same	6	6	0	2.43	NA
-gene	SVA	sense	exon_opp	5	3	0	2.93	NA
-gene	SVA	sense	exon_same	6	4	0	1.29	NA
-gene	SVA	sense	intergenic	6	4	0	1.8	NA
-gene	SVA	sense	intron_opp	6	6	0	3.94	-0.35
-gene	SVA	sense	intron_same	6	6	0	3.43	-0.86
-gene	SVA	sense	utr3_opp	1	0	0	0.01	NA
-gene	SVA	sense	utr3_same	5	1	0	0.15	NA
-te	Alu	antisense	all	47	0	29	-0.78	NA
-te	Alu	antisense	exon_flank_opp	45	0	23	-0.96	NA
-te	Alu	antisense	exon_flank_same	41	0	18	-0.92	NA
-te	Alu	antisense	exon_opp	39	0	32	-2.44	NA
-te	Alu	antisense	exon_same	35	0	18	-1.54	NA
-te	Alu	antisense	intergenic	44	1	2	-0.17	NA
-te	Alu	antisense	intron_opp	47	31	0	0.72	0.54
-te	Alu	antisense	intron_same	46	5	2	0.59	0.41
-te	Alu	antisense	utr3_opp	37	0	34	-4.38	NA
-te	Alu	antisense	utr3_same	28	0	19	-3.31	NA
-te	Alu	sense	all	47	0	38	-0.95	NA
-te	Alu	sense	exon_flank_opp	42	0	16	-0.91	NA
-te	Alu	sense	exon_flank_same	46	0	30	-0.95	NA
-te	Alu	sense	exon_opp	37	0	14	-1.26	NA
-te	Alu	sense	exon_same	40	0	27	-1.9	NA
-te	Alu	sense	intergenic	47	0	16	-1.1	NA
-te	Alu	sense	intron_opp	46	0	4	0.12	-0.06
-te	Alu	sense	intron_same	47	18	2	0.46	0.28
-te	Alu	sense	utr3_opp	30	0	22	-2.87	NA
-te	Alu	sense	utr3_same	40	0	35	-4.55	NA
-te	L1	antisense	all	127	83	14	0.89	NA
-te	L1	antisense	exon_flank_opp	119	16	28	0.17	NA
-te	L1	antisense	exon_flank_same	111	5	18	0.5	NA
-te	L1	antisense	exon_opp	109	3	45	-0.94	NA
-te	L1	antisense	exon_same	102	6	8	0.83	NA
-te	L1	antisense	intergenic	126	33	8	1.18	NA
-te	L1	antisense	intron_opp	126	115	1	2.14	1.96
-te	L1	antisense	intron_same	126	93	0	1.99	1.81
-te	L1	antisense	utr3_opp	100	1	69	-2.39	NA
-te	L1	antisense	utr3_same	75	0	12	-0.04	NA
-te	L1	sense	all	127	106	11	1.58	NA
-te	L1	sense	exon_flank_opp	117	12	16	0.84	NA
-te	L1	sense	exon_flank_same	118	63	14	1.29	NA
-te	L1	sense	exon_opp	103	4	5	0.52	NA
-te	L1	sense	exon_same	108	11	52	-0.99	NA
-te	L1	sense	intergenic	125	66	5	1.72	NA
-te	L1	sense	intron_opp	127	56	0	1.93	1.75
-te	L1	sense	intron_same	126	120	0	2.92	2.74
-te	L1	sense	utr3_opp	77	2	14	0.1	NA
-te	L1	sense	utr3_same	101	5	56	-1.72	NA
-te	SVA	antisense	all	6	1	1	0.18	NA
-te	SVA	antisense	exon_flank_opp	6	0	1	-0.27	NA
-te	SVA	antisense	exon_flank_same	6	0	0	-0.03	NA
-te	SVA	antisense	exon_opp	5	0	2	0.36	NA
-te	SVA	antisense	exon_same	6	0	3	-0.56	NA
-te	SVA	antisense	intergenic	6	0	0	-0.33	NA
-te	SVA	antisense	intron_opp	6	5	1	0.95	0.78
-te	SVA	antisense	intron_same	6	2	0	0.94	0.77
-te	SVA	antisense	utr3_opp	4	0	3	-2.45	NA
-te	SVA	antisense	utr3_same	4	0	2	-2.71	NA
-te	SVA	sense	all	6	0	6	-1.87	NA
-te	SVA	sense	exon_flank_opp	6	0	1	-0.95	NA
-te	SVA	sense	exon_flank_same	6	0	4	-1.69	NA
-te	SVA	sense	exon_opp	5	0	1	-1.17	NA
-te	SVA	sense	exon_same	6	0	6	-2.83	NA
-te	SVA	sense	intergenic	6	0	4	-2.34	NA
-te	SVA	sense	intron_opp	6	0	1	-0.19	-0.36
-te	SVA	sense	intron_same	6	1	2	-0.69	-0.87
-te	SVA	sense	utr3_opp	1	0	1	-4.06	NA
-te	SVA	sense	utr3_same	5	0	5	-3.97	NA
+norm	family	orientation	context	n	up	down	med_lfc	med_delta_intron	delta_up	delta_down
+gene	Alu	antisense	all	47	47	0	3.34	NA	0	0
+gene	Alu	antisense	exon_flank_opp	45	36	0	3.17	NA	0	0
+gene	Alu	antisense	exon_flank_same	41	37	0	3.21	NA	0	0
+gene	Alu	antisense	exon_opp	39	27	1	1.67	NA	0	0
+gene	Alu	antisense	exon_same	35	24	0	2.59	NA	0	0
+gene	Alu	antisense	intergenic	44	38	0	3.95	NA	0	0
+gene	Alu	antisense	intron_opp	47	47	0	4.84	0.54	5	0
+gene	Alu	antisense	intron_same	46	43	0	4.65	3.34	38	0
+gene	Alu	antisense	utr3_opp	37	7	14	-0.26	NA	0	0
+gene	Alu	antisense	utr3_same	28	4	0	0.81	NA	0	0
+gene	Alu	sense	all	47	45	0	3.19	NA	0	0
+gene	Alu	sense	exon_flank_opp	42	26	0	3.16	NA	0	0
+gene	Alu	sense	exon_flank_same	46	34	0	3.2	NA	0	0
+gene	Alu	sense	exon_opp	37	26	0	2.82	NA	0	0
+gene	Alu	sense	exon_same	40	32	2	2.23	NA	0	0
+gene	Alu	sense	intergenic	47	33	0	2.99	NA	0	0
+gene	Alu	sense	intron_opp	46	37	0	4.24	2.93	30	0
+gene	Alu	sense	intron_same	47	46	0	4.61	0.32	3	1
+gene	Alu	sense	utr3_opp	30	18	0	1.19	NA	0	0
+gene	Alu	sense	utr3_same	40	1	17	-0.42	NA	0	0
+gene	L1	antisense	all	127	125	0	5	NA	0	0
+gene	L1	antisense	exon_flank_opp	119	109	0	4.27	NA	0	0
+gene	L1	antisense	exon_flank_same	112	103	1	4.6	NA	0	0
+gene	L1	antisense	exon_opp	109	96	1	3.26	NA	0	0
+gene	L1	antisense	exon_same	102	92	0	4.93	NA	0	0
+gene	L1	antisense	intergenic	126	120	2	5.29	NA	0	0
+gene	L1	antisense	intron_opp	126	126	0	6.27	1.97	107	1
+gene	L1	antisense	intron_same	126	124	0	6.11	4.8	117	0
+gene	L1	antisense	utr3_opp	100	63	5	1.73	NA	0	0
+gene	L1	antisense	utr3_same	74	35	0	4.04	NA	0	0
+gene	L1	sense	all	127	126	0	5.69	NA	0	0
+gene	L1	sense	exon_flank_opp	117	94	0	4.85	NA	0	0
+gene	L1	sense	exon_flank_same	118	111	3	5.43	NA	0	0
+gene	L1	sense	exon_opp	103	92	0	4.67	NA	0	0
+gene	L1	sense	exon_same	108	93	0	3.14	NA	0	0
+gene	L1	sense	intergenic	125	120	0	5.87	NA	0	0
+gene	L1	sense	intron_opp	127	125	0	6.08	4.77	124	0
+gene	L1	sense	intron_same	126	125	0	7.04	2.75	118	0
+gene	L1	sense	utr3_opp	77	58	0	4.21	NA	0	0
+gene	L1	sense	utr3_same	101	73	4	2.41	NA	0	0
+gene	SVA	antisense	all	6	6	0	4.31	NA	0	0
+gene	SVA	antisense	exon_flank_opp	6	6	0	3.71	NA	0	0
+gene	SVA	antisense	exon_flank_same	6	6	0	4.39	NA	0	0
+gene	SVA	antisense	exon_opp	5	4	0	4.47	NA	0	0
+gene	SVA	antisense	exon_same	6	5	0	3.61	NA	0	0
+gene	SVA	antisense	intergenic	6	6	0	3.89	NA	0	0
+gene	SVA	antisense	intron_opp	6	6	0	5.09	0.79	4	1
+gene	SVA	antisense	intron_same	6	6	0	5.2	3.89	6	0
+gene	SVA	antisense	utr3_opp	4	2	0	1.64	NA	0	0
+gene	SVA	antisense	utr3_same	4	0	0	1.43	NA	0	0
+gene	SVA	sense	all	6	6	0	2.24	NA	0	0
+gene	SVA	sense	exon_flank_opp	6	6	0	2.73	NA	0	0
+gene	SVA	sense	exon_flank_same	6	6	0	2.65	NA	0	0
+gene	SVA	sense	exon_opp	4	3	0	2.52	NA	0	0
+gene	SVA	sense	exon_same	6	4	0	1.33	NA	0	0
+gene	SVA	sense	intergenic	6	4	0	1.79	NA	0	0
+gene	SVA	sense	intron_opp	6	6	0	3.81	2.49	5	0
+gene	SVA	sense	intron_same	6	6	0	3.51	-0.78	0	1
+gene	SVA	sense	utr3_opp	1	0	0	0.01	NA	0	0
+gene	SVA	sense	utr3_same	5	1	0	0.15	NA	0	0
+te	Alu	antisense	all	47	1	29	-0.78	NA	0	0
+te	Alu	antisense	exon_flank_opp	45	0	22	-0.96	NA	0	0
+te	Alu	antisense	exon_flank_same	41	0	17	-0.91	NA	0	0
+te	Alu	antisense	exon_opp	39	0	31	-2.44	NA	0	0
+te	Alu	antisense	exon_same	35	0	18	-1.54	NA	0	0
+te	Alu	antisense	intergenic	44	1	2	-0.18	NA	0	0
+te	Alu	antisense	intron_opp	47	30	0	0.72	0.54	16	0
+te	Alu	antisense	intron_same	46	5	2	0.52	3.32	41	0
+te	Alu	antisense	utr3_opp	37	0	34	-4.38	NA	0	0
+te	Alu	antisense	utr3_same	28	0	19	-3.31	NA	0	0
+te	Alu	sense	all	47	0	38	-0.94	NA	0	0
+te	Alu	sense	exon_flank_opp	42	0	17	-0.96	NA	0	0
+te	Alu	sense	exon_flank_same	46	0	30	-0.91	NA	0	0
+te	Alu	sense	exon_opp	37	0	14	-1.31	NA	0	0
+te	Alu	sense	exon_same	40	0	27	-1.89	NA	0	0
+te	Alu	sense	intergenic	47	0	17	-1.12	NA	0	0
+te	Alu	sense	intron_opp	46	0	4	0.12	2.93	30	0
+te	Alu	sense	intron_same	47	18	2	0.5	0.32	6	3
+te	Alu	sense	utr3_opp	30	0	22	-2.93	NA	0	0
+te	Alu	sense	utr3_same	40	0	35	-4.55	NA	0	0
+te	L1	antisense	all	127	82	14	0.88	NA	0	0
+te	L1	antisense	exon_flank_opp	119	17	28	0.15	NA	0	0
+te	L1	antisense	exon_flank_same	112	3	16	0.48	NA	0	0
+te	L1	antisense	exon_opp	109	3	45	-0.88	NA	0	0
+te	L1	antisense	exon_same	102	6	10	0.81	NA	0	0
+te	L1	antisense	intergenic	126	31	8	1.18	NA	0	0
+te	L1	antisense	intron_opp	126	115	1	2.14	1.97	114	1
+te	L1	antisense	intron_same	126	94	0	1.98	4.79	121	0
+te	L1	antisense	utr3_opp	100	1	69	-2.4	NA	0	0
+te	L1	antisense	utr3_same	74	0	12	-0.09	NA	0	0
+te	L1	sense	all	127	105	11	1.57	NA	0	0
+te	L1	sense	exon_flank_opp	117	13	16	0.72	NA	0	0
+te	L1	sense	exon_flank_same	118	65	14	1.3	NA	0	0
+te	L1	sense	exon_opp	103	4	6	0.57	NA	0	0
+te	L1	sense	exon_same	108	11	53	-0.99	NA	0	0
+te	L1	sense	intergenic	125	68	5	1.75	NA	0	0
+te	L1	sense	intron_opp	127	57	0	1.96	4.77	123	0
+te	L1	sense	intron_same	126	119	0	2.92	2.75	119	0
+te	L1	sense	utr3_opp	77	2	15	0.1	NA	0	0
+te	L1	sense	utr3_same	101	5	56	-1.72	NA	0	0
+te	SVA	antisense	all	6	1	1	0.19	NA	0	0
+te	SVA	antisense	exon_flank_opp	6	0	1	-0.4	NA	0	0
+te	SVA	antisense	exon_flank_same	6	0	0	0.27	NA	0	0
+te	SVA	antisense	exon_opp	5	0	2	0.35	NA	0	0
+te	SVA	antisense	exon_same	6	0	3	-0.52	NA	0	0
+te	SVA	antisense	intergenic	6	0	0	-0.24	NA	0	0
+te	SVA	antisense	intron_opp	6	5	1	0.96	0.78	5	1
+te	SVA	antisense	intron_same	6	3	0	1.07	3.87	6	0
+te	SVA	antisense	utr3_opp	4	0	3	-2.49	NA	0	0
+te	SVA	antisense	utr3_same	4	0	2	-2.71	NA	0	0
+te	SVA	sense	all	6	0	6	-1.88	NA	0	0
+te	SVA	sense	exon_flank_opp	6	0	2	-1.39	NA	0	0
+te	SVA	sense	exon_flank_same	6	0	4	-1.48	NA	0	0
+te	SVA	sense	exon_opp	4	0	0	-1.59	NA	0	0
+te	SVA	sense	exon_same	6	0	6	-2.79	NA	0	0
+te	SVA	sense	intergenic	6	0	4	-2.34	NA	0	0
+te	SVA	sense	intron_opp	6	0	1	-0.32	2.49	5	0
+te	SVA	sense	intron_same	6	1	2	-0.61	-0.78	0	2
+te	SVA	sense	utr3_opp	1	0	1	-4.06	NA	0	0
+te	SVA	sense	utr3_same	5	0	5	-3.97	NA	0	0

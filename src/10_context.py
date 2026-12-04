@@ -14,8 +14,14 @@ Context comes from 08_context.py (data/te_context.tsv). Writes to results_dir:
                count in every library). Puts the TE compartment against the
                transcriptome, so a global shift of TE reads between fractions
                survives instead of being normalised away.
-      intron   total fragments on host introns (09_gene_count.sh), the baseline
-               an intronic TE's retention is read against.
+      intron   total fragments on host introns, host strand (09_gene_count.sh):
+               the baseline for the host-strand read channel of intronic TEs.
+      intron_anti  fragments antisense to host introns, away from opposite-strand
+               genes (09): the baseline for the host-opposite channel.
+
+COUNTS can be work/counts (random placement, the default) or work/counts_unique
+(05's unique arm); pass a separate results_dir for the latter, e.g.
+  10_context.py work/counts_unique work/gene_counts results/unique
 
 Usage: 10_context.py [counts_dir] [gene_counts_dir] [results_dir]
 """
@@ -79,11 +85,14 @@ def main():
     gm = np.exp(np.mean(np.log(list(te_total.values()))))
     intron = {s: sum(enrich.read_counts(
         os.path.join(GENES, "%s.intron.txt" % s)).values()) for s in SAMPLES}
+    intron_anti = {s: sum(enrich.read_counts(
+        os.path.join(GENES, "%s.intron_anti.txt" % s)).values()) for s in SAMPLES}
 
     with open(os.path.join(RES, "size_factors.tsv"), "w") as fh:
-        fh.write("sample\tsf_te\tsf_gene\tintron\n")
+        fh.write("sample\tsf_te\tsf_gene\tintron\tintron_anti\n")
         for i, s in enumerate(SAMPLES):
-            fh.write("%s\t%.6f\t%.6f\t%d\n" % (s, te_total[s] / gm, sf_gene[i], intron[s]))
+            fh.write("%s\t%.6f\t%.6f\t%d\t%d\n"
+                     % (s, te_total[s] / gm, sf_gene[i], intron[s], intron_anti[s]))
 
     print("%d (subfamily, orientation, context) categories; %d genes in sf_gene"
           % (len(agg), gene.shape[1]))

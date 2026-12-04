@@ -17,15 +17,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 BAMDIR="${1:-$ROOT/work/bam}"
 OUT="${2:-$ROOT/work/gene_counts}"
-GTF="${GTF:-/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz}"
 INTRON_SAF="${INTRON_SAF:-$ROOT/data/gencode_intron.saf}"
+INTRON_ANTI_SAF="${INTRON_ANTI_SAF:-$ROOT/data/gencode_intron_anti.saf}"
 THREADS="${THREADS:-16}"
 STRAND_DEFAULT="${STRAND_DEFAULT:-2}"
 
 command -v featureCounts >/dev/null || { echo "missing featureCounts (subread)" >&2; exit 1; }
-for f in "$GTF" "$INTRON_SAF"; do
+for f in "$GTF" "$INTRON_SAF" "$INTRON_ANTI_SAF"; do
     [ -s "$f" ] || { echo "missing $f (intron SAF: run 08_context.py)" >&2; exit 1; }
 done
 mkdir -p "$OUT"
@@ -42,6 +43,14 @@ tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep
         featureCounts -T "$THREADS" -p --countReadPairs -s "$strand" \
             -t exon -g gene_id -a "$GTF" \
             -o "$OUT/${sample}.genes.txt" "$bam"
+    fi
+    # Host-antisense baseline: the same introns (minus opposite-strand gene
+    # bodies, see 08), counted with the strand flipped.
+    if [ ! -s "$OUT/${sample}.intron_anti.txt" ]; then
+        echo "== $sample host-antisense introns (-s $((3 - strand)))"
+        featureCounts -M -F SAF -T "$THREADS" -p --countReadPairs -s "$((3 - strand))" \
+            -a "$INTRON_ANTI_SAF" \
+            -o "$OUT/${sample}.intron_anti.txt" "$bam"
     fi
     if [ ! -s "$OUT/${sample}.intron.txt" ]; then
         echo "== $sample introns (-s $strand)"

@@ -37,6 +37,7 @@ cutadapt = ">=4.0"
 # --- quantification --------------------------------------------------------
 subread = ">=2.0"          # featureCounts
 samtools = ">=1.17"
+blast = ">=2.14"          # 20_7sl_check.py: makeblastdb / blastn
 
 # --- analysis --------------------------------------------------------------
 # Loose pins: nothing here feeds a committed table, unlike deps/.
@@ -50,6 +51,9 @@ r-msigdbr = ">=26.1.1,<27"
 [tasks]
 # Convenience wrappers so the pipeline can be driven without hardcoding paths.
 # Override defaults with env vars, e.g.  THREADS=32 pixi run align
+# `pixi run all` is the whole pipeline (src/run_all.sh), resumable.
+all = { cmd = "bash ../src/run_all.sh" }
+refs = { cmd = "bash ../src/00_refs.sh" }
 make-saf = { cmd = "python ../src/make_saf.py" }
 fetch = { cmd = "bash ../src/00_fetch.sh" }
 trim = { cmd = "bash ../src/01_trim.sh" }

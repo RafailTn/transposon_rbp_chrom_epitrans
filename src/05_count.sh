@@ -20,14 +20,24 @@
 # Orientation comes from counting two SAF files that differ only in the Strand
 # column, with the SAME -s value, rather than from flipping -s. See make_saf.py.
 #
+# UNIQUE ARM. Every sample is also counted WITHOUT -M into work/counts_unique/
+# (OUT_UNIQUE): only NH==1 fragments, i.e. reads that can only be that copy. The
+# random-placement counts above are fine summed to a subfamily, but splitting a
+# subfamily by the context of the copy a multimapper happened to land on (10/11)
+# is not: for a multimapper that label says nothing about the read's origin. The
+# unique arm is where context-level statements are read; young subfamilies
+# (AluY, L1HS, SVA_E/F) thin out in it by construction.
+#
 # Per-sample strand override (from 04_strandedness.sh), e.g.:
 #   STRAND_DEFAULT=2 STRAND_K562_cyto_Takara_rep1=1 bash 05_count.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 BAMDIR="${1:-$ROOT/work/bam}"
 SAFDIR="${2:-$ROOT/data}"
 OUT="${3:-$ROOT/work/counts}"
+OUT_UNIQUE="${OUT_UNIQUE:-$ROOT/work/counts_unique}"
 THREADS="${THREADS:-16}"
 STRAND_DEFAULT="${STRAND_DEFAULT:-2}"
 
@@ -35,7 +45,7 @@ command -v featureCounts >/dev/null || { echo "missing featureCounts (subread)" 
 for f in "$SAFDIR/te_sense.saf" "$SAFDIR/te_antisense.saf"; do
     [ -s "$f" ] || { echo "missing $f -- run make_saf.py first" >&2; exit 1; }
 done
-mkdir -p "$OUT"
+mkdir -p "$OUT" "$OUT_UNIQUE"
 
 tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout; do
     [ -z "${sample:-}" ] && continue
@@ -53,6 +63,14 @@ tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep
         fi
         echo "== $sample $orient (-s $strand)"
         featureCounts -M -F SAF -T "$THREADS" -p --countReadPairs -s "$strand" \
+            -a "$SAFDIR/te_${orient}.saf" \
+            -o "$dest" "$bam"
+    done
+    for orient in sense antisense; do
+        dest="$OUT_UNIQUE/${sample}.${orient}.txt"
+        [ -s "$dest" ] && continue
+        echo "== $sample $orient, unique fragments (-s $strand)"
+        featureCounts -F SAF -T "$THREADS" -p --countReadPairs -s "$strand" \
             -a "$SAFDIR/te_${orient}.saf" \
             -o "$dest" "$bam"
     done

@@ -45,6 +45,10 @@ res_dir <- if (length(args) >= 1) args[1] else
   if (cell == "K562") file.path(root, "results") else file.path(root, "results", cell)
 family <- if (length(args) >= 2) args[2] else "Alu"
 te <- tolower(family)
+# File tag: channel and arm from 17 (CHANNEL, ARM env); columns keep the te prefix.
+chan <- Sys.getenv("CHANNEL", "host_same")
+arm <- Sys.getenv("ARM", "")
+tag <- paste0(te, if (chan == "host_same") "" else paste0("_", chan), if (arm == "") "" else paste0("_", arm))
 suppressPackageStartupMessages({
   library(DESeq2)
   library(fgsea)
@@ -60,7 +64,7 @@ if (!all(paste0(cell, c("_chr_Takara_rep2", "_cyto_Takara_rep2")) %in% runs$samp
   quit(save = "no", status = 0)
 }
 
-tab0 <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", te)), check.names = FALSE)
+tab0 <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", tag)), check.names = FALSE)
 libs <- paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
                    "_cyto_Takara_rep1", "_cyto_Takara_rep2"))
 sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)[libs, "sf_gene"]
@@ -138,11 +142,11 @@ genes_out <- data.frame(gene_id = tab$gene_id, gene_name = tab$gene_name,
 names(genes_out)[3] <- paste0("n_", te)
 genes_out$stat_adj <- NA
 genes_out$stat_adj[ok] <- stat_adj
-write.table(genes_out[order(-genes_out$stat), ], file.path(res_dir, sprintf("gene_%s_retention.tsv", te)),
+write.table(genes_out[order(-genes_out$stat), ], file.path(res_dir, sprintf("gene_%s_retention.tsv", tag)),
             sep = "\t", quote = FALSE, row.names = FALSE)
 
 # Per-lineage scores, same model and floors, each lineage's own reads only.
-gfile <- file.path(res_dir, sprintf("gene_%s_group_counts.tsv", te))
+gfile <- file.path(res_dir, sprintf("gene_%s_group_counts.tsv", tag))
 if (file.exists(gfile)) {
   gcnt <- read.delim(gfile, check.names = FALSE)
   cat("\nper-lineage scores:\n")
@@ -165,7 +169,7 @@ if (file.exists(gfile)) {
                             baseMean = rg$baseMean, score_log2 = rg$log2FoldChange,
                             lfcSE = rg$lfcSE, stat = rg$stat, padj = rg$padj)
   }
-  write.table(do.call(rbind, gres), file.path(res_dir, sprintf("gene_%s_group_retention.tsv", te)),
+  write.table(do.call(rbind, gres), file.path(res_dir, sprintf("gene_%s_group_retention.tsv", tag)),
               sep = "\t", quote = FALSE, row.names = FALSE)
 }
 
@@ -194,7 +198,7 @@ for (which in c("raw", "adjusted")) {
 gs <- do.call(rbind, all_res)
 gs <- gs[order(gs$statistic, gs$collection, gs$padj), ]
 write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge")],
-            file.path(res_dir, sprintf("gene_%s_gsea.tsv", te)), sep = "\t", quote = FALSE, row.names = FALSE)
+            file.path(res_dir, sprintf("gene_%s_gsea.tsv", tag)), sep = "\t", quote = FALSE, row.names = FALSE)
 
 cat(sprintf("\nuniverse: %d genes\n", length(stat)))
 for (which in c("raw", "adjusted")) {

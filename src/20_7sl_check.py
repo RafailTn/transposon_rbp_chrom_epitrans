@@ -47,13 +47,13 @@ import sys
 import zlib
 from collections import defaultdict
 
+import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "bam")
-FASTA = sys.argv[2] if len(sys.argv) > 2 else (
-    "/mnt/raid1/rafail/aluaca/ref/GRCh38.primary_assembly.genome.fa")
-GTF = sys.argv[3] if len(sys.argv) > 3 else (
-    "/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz")
+FASTA = sys.argv[2] if len(sys.argv) > 2 else paths.GENOME_FA
+GTF = sys.argv[3] if len(sys.argv) > 3 else paths.GTF
 DATA = os.path.join(ROOT, "data", "srp")
 CNT = os.path.join(ROOT, "work", "srp_counts")
 RES = os.path.join(ROOT, "results")

@@ -28,6 +28,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/src/paths.sh"
 FQ="${1:-$ROOT/work/fastq}"
 OUT="${2:-$ROOT/work/fastq_trimmed}"
 THREADS="${THREADS:-8}"

@@ -18,7 +18,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IDX="${1:-$ROOT/data}"
+source "$ROOT/src/paths.sh"
+IDX="${1:-$STAR_INDEX}"
 FQ="${2:-$ROOT/work/fastq_trimmed}"
 OUT="${3:-$ROOT/work/bam_multi}"
 THREADS="${THREADS:-16}"
