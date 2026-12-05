@@ -33,7 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 import paths  # noqa: E402
 GTF = sys.argv[1] if len(sys.argv) > 1 else paths.TE_GTF
-OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "data")
+OUT = sys.argv[2] if len(sys.argv) > 2 else paths.DATA_DIR
 
 FLIP = {"+": "-", "-": "+"}
 

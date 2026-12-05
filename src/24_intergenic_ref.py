@@ -11,14 +11,19 @@ the nearest gene.
 
 WINDOWS. Allowed space is the primary chromosomes minus every GENCODE gene body
 (any biotype, either strand, padded by GENE_PAD bp) minus every RepeatMasker
-repeat (any class). Copies are the intergenic ones (08) lying entirely outside
+repeat (any class) minus assembly gaps (N runs of the genome FASTA). Window
+starts are drawn uniformly over the allowed bp of the copy's stratum (tiles
+weighted by their length), not uniformly over tiles, which over-sampled the
+short tiles at segment ends. Copies are the intergenic ones (08) lying entirely outside
 the padded gene bodies. Each copy gets, per draw, one window of its own length,
 fully inside one allowed segment, on its chromosome, in its decile of log
 distance to the nearest gene (copy deciles); a copy with no fitting window on
 its chromosome draws from any chromosome in the same decile. K draws.
 
-COUNTS. Unique fragments (MAPQ 255, proper pairs, read-1 strand under -s 2),
-placed at their midpoint, as in 22. A copy's sense reads are on its strand,
+COUNTS. Compact unique fragments exactly as in 22 (both mates MAPQ 255, proper
+pair, neither mate spliced, |TLEN| <= MAXFRAG), placed at their midpoint. The
+first version took POS + TLEN/2 of every pair, so spliced mRNA fragments put
+phantom midpoints into intergenic copies and windows alike. A copy's sense reads are on its strand,
 antisense on the other; its windows are read on the same two strands.
 
 STATISTIC per (subfamily, orientation) and per (family, orientation):
@@ -26,16 +31,24 @@ STATISTIC per (subfamily, orientation) and per (family, orientation):
   win_mean   the same for the matched window set, mean over K draws (sd too)
   excess     te_log2 - win_mean: positive = more chromatin-bound than matched
              non-repeat intergenic RNA
-  z, p_emp   against the K window sets (two-sided, +1 corrected); BH per
-             orientation over subfamilies with >= MIN_FRAG fragments
+  z, p_emp   against the K window sets (two-sided, +1 corrected; p floor
+             1/(K+1), so K = 1000 by default); BH per orientation over
+             subfamilies, and separately over the family rows; a row is tested
+             only if both the copies and the mean window set hold >= MIN_FRAG
+             fragments
+  excess_rep<k>  the excess from Takara chromatin rep k vs cytoplasm rep k only
+             (the window draws are shared); claims need both to agree in sign.
+             The window sd is position variance over fixed reads, not
+             replicate variance, so z/p are not the claim -- see README.
 Library size cancels (both sides come from the same libraries). Unique reads
 under-sample young subfamilies, as everywhere in the unique arm.
 
 Writes results[/<CELL>]/intergenic_ref.tsv.
 
-Usage: [CELL=K562] [K=100] [GENE_PAD=1000] 24_intergenic_ref.py [bam_dir]
+Usage: [CELL=K562] [K=1000] [GENE_PAD=1000] 24_intergenic_ref.py [bam_dir]
 """
 import gzip
+import importlib.util
 import os
 import subprocess
 import sys
@@ -48,7 +61,8 @@ import paths  # noqa: E402
 ROOT = paths.ROOT
 BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "bam")
 CELL = os.environ.get("CELL", "K562")
-K = int(os.environ.get("K", "100"))
+K = int(os.environ.get("K", "1000"))
+MAXFRAG = int(os.environ.get("MAXFRAG", "1000"))
 GENE_PAD = int(os.environ.get("GENE_PAD", "1000"))
 TILE = 1000
 NBIN = 10
@@ -86,6 +100,7 @@ def subtract(seglen, mask):
 
 
 def libs():
+    """Takara chromatin and cytoplasm libraries, each sorted by replicate."""
     ch, cy = [], []
     with open(os.path.join(ROOT, "config", "runs.tsv")) as fh:
         next(fh)
@@ -93,40 +108,86 @@ def libs():
             f = line.rstrip("\n").split("\t")
             if f[0].startswith(CELL + "_"):
                 if f[1] == "chromatin_takara":
-                    ch.append(f[0])
+                    ch.append((int(f[2]), f[0]))
                 elif f[1] == "cytoplasm_takara":
-                    cy.append(f[0])
-    return ch, cy
+                    cy.append((int(f[2]), f[0]))
+    return [x for _, x in sorted(ch)], [x for _, x in sorted(cy)]
+
+
+# The compact-fragment pairing filter of 22 (one definition).
+_spec = importlib.util.spec_from_file_location(
+    "shift22", os.path.join(os.path.dirname(os.path.abspath(__file__)), "22_gene_shift.py"))
+_shift22 = importlib.util.module_from_spec(_spec)
+_argv, sys.argv = sys.argv, sys.argv[:1]
+_spec.loader.exec_module(_shift22)
+sys.argv = _argv
 
 
 def fragments(sample, bed):
+    """Compact unique fragment midpoints (0-based) by (chrom, transcript strand)."""
     os.makedirs(CACHE, exist_ok=True)
-    npz = os.path.join(CACHE, "%s.npz" % sample)
+    bam = os.path.join(BAMDIR, "%s.Aligned.sortedByCoord.out.bam" % sample)
+    strand = os.environ.get("STRAND_" + sample, os.environ.get("STRAND_DEFAULT", "2"))
+    key = paths.fingerprint(os.path.join(os.path.dirname(os.path.abspath(__file__)), "22_gene_shift.py"),
+                            ["strand=" + strand, "maxfrag=%d" % MAXFRAG], [bed, bam])[:12]
+    npz = os.path.join(CACHE, "%s.%s.npz" % (sample, key))
     if os.path.exists(npz):
         z = np.load(npz)
         return {tuple(k.split("|")): z[k] for k in z.files}
-    bam = os.path.join(BAMDIR, "%s.Aligned.sortedByCoord.out.bam" % sample)
     if not os.path.exists(bam + ".bai"):
         subprocess.run(["samtools", "index", "-@", THREADS, bam], check=True)
-    strand = os.environ.get("STRAND_" + sample, os.environ.get("STRAND_DEFAULT", "2"))
-    awk = ("{ if ($9 > 0) m = $4 + int($9 / 2); else if ($9 < 0) m = $8 + int(-$9 / 2); else next;"
-           "  r = (int($2 / 16) %% 2); st = (r == %d) ? \"+\" : \"-\"; print $3 \"\\t\" st \"\\t\" (m - 1) }"
-           % (1 if strand == "2" else 0))
-    view = subprocess.Popen(["samtools", "view", "-@", THREADS, "-q", "255", "-f", "67",
+    view = subprocess.Popen(["samtools", "view", "-@", THREADS, "-q", "255", "-f", "3",
                              "-F", "2316", "-L", bed, bam], stdout=subprocess.PIPE)
-    proc = subprocess.Popen(["awk", "-F", "\t", awk], stdin=view.stdout,
-                            stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(["awk", "-F", "\t", "-v", "MAXF=%d" % MAXFRAG,
+                             "-v", "REV1=%d" % (1 if strand == "2" else 0), _shift22.PAIR_AWK],
+                            stdin=view.stdout, stdout=subprocess.PIPE, text=True)
     view.stdout.close()
     acc = defaultdict(list)
     for line in proc.stdout:
         c, st, m = line.split("\t")
-        acc[(c, st)].append(int(m))
+        acc[(c, st)].append(int(m) - 1)             # 1-based midpoint -> 0-based
     if proc.wait() or view.wait():
         sys.exit("samtools/awk failed on %s" % bam)
     out = {k: np.sort(np.array(v, np.int64)) for k, v in acc.items()}
-    np.savez(npz, **{"|".join(k): v for k, v in out.items()})
-    print("  %s: %d unique intergenic fragments" % (sample, sum(v.size for v in out.values())),
+    np.savez(npz + ".part.npz", **{"|".join(k): v for k, v in out.items()})
+    os.replace(npz + ".part.npz", npz)
+    print("  %s: %d compact unique off-gene fragments" % (sample, sum(v.size for v in out.values())),
           flush=True)
+    return out
+
+
+def gaps(fasta, chroms):
+    """Assembly gaps (N runs) per chromosome, 0-based half-open; cached."""
+    os.makedirs(CACHE, exist_ok=True)
+    key = paths.fingerprint(os.path.abspath(__file__), [], [fasta])[:12]
+    cache = os.path.join(CACHE, "gaps.%s.tsv" % key)
+    out = defaultdict(list)
+    if os.path.exists(cache):
+        with open(cache) as fh:
+            for line in fh:
+                c, a, b = line.split("\t")
+                out[c].append([int(a), int(b)])
+        return out
+    import re
+    want, name, buf = set(chroms), None, []
+
+    def flush():
+        if name in want:
+            seq = "".join(buf)
+            out[name] = [[m.start(), m.end()] for m in re.finditer(r"[Nn]+", seq)]
+    with open(fasta) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                flush()
+                name, buf = line[1:].split()[0], []
+            else:
+                buf.append(line.rstrip("\n"))
+        flush()
+    with open(cache + ".part", "w") as fh:
+        for c in out:
+            for a, b in out[c]:
+                fh.write("%s\t%d\t%d\n" % (c, a, b))
+    os.replace(cache + ".part", cache)
     return out
 
 
@@ -161,16 +222,19 @@ def main():
             if f[5] in clen:
                 reps[f[5]].append([int(f[6]), int(f[7])])
 
-    # Allowed (window) space and the extraction regions (everything off genes).
+    # Allowed (window) space and the extraction regions (everything off genes,
+    # widened by MAXFRAG so both mates of an edge fragment are read).
     segs, gene_edges = {}, {}
+    gap = gaps(paths.GENOME_FA, chroms)
     os.makedirs(CACHE, exist_ok=True)
-    bed = os.path.join(CACHE, "offgene_pad%d.bed" % GENE_PAD)
+    bed = os.path.join(CACHE, "offgene_pad%d_frag%d.bed" % (GENE_PAD, MAXFRAG))
     with open(bed, "w") as fh:
         for c in chroms:
             g = genes.get(c, [])
-            for a, b in subtract(clen[c], g):
+            for a, b in merge([[max(0, a - MAXFRAG), min(clen[c], b + MAXFRAG)]
+                               for a, b in subtract(clen[c], g)]):
                 fh.write("%s\t%d\t%d\n" % (c, a, b))
-            segs[c] = subtract(clen[c], merge(g + reps.get(c, [])))
+            segs[c] = subtract(clen[c], merge(g + reps.get(c, []) + gap.get(c, [])))
             gene_edges[c] = (np.array([x[0] for x in g], np.int64), np.array([x[1] for x in g], np.int64))
 
     def dist(c, pos):
@@ -184,14 +248,14 @@ def main():
 
     # Intergenic copies entirely off the padded gene bodies.
     ctx = {}
-    with open(os.path.join(ROOT, "data", "te_context.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_context.tsv")) as fh:
         next(fh)
         for line in fh:
             g, c = line.rstrip("\n").split("\t")
             ctx[g] = c
     sub_id, cats = {}, []
     cc, cs, ce, cst, csid = [], [], [], [], []
-    with open(os.path.join(ROOT, "data", "te_copy_key.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_copy_key.tsv")) as fh:
         next(fh)
         for line in fh:
             gid, sub, fam, c, s, e, st = line.rstrip("\n").split("\t")
@@ -240,7 +304,12 @@ def main():
     for i, key in enumerate(zip(tc.tolist(), tbin.tolist())):
         pool_cb[key].append(i)
     pool_cb = {k: np.array(v) for k, v in pool_cb.items()}
-    pool_b = {b: np.where(tbin == b)[0] for b in range(NBIN)}
+    tlen = (tea - tsa).astype(np.float64)
+
+    def weighted(pool):
+        return pool, np.cumsum(tlen[pool])
+    pool_cb = {k: weighted(v) for k, v in pool_cb.items()}
+    pool_b = {b: weighted(np.where(tbin == b)[0]) for b in range(NBIN)}
 
     frag = {s: fragments(s, bed) for s in ch_libs + cy_libs}
 
@@ -258,19 +327,30 @@ def main():
         return out
 
     ncat = 2 * len(cats)
+    libs_all = ch_libs + cy_libs
+    npair = min(len(ch_libs), len(cy_libs))
+
     def tally(chrom_i, a, b, valid):
-        """(2, ncat) chromatin / cytoplasm fragment sums, sense + antisense."""
-        t = np.zeros((2, ncat))
-        for row, group in ((0, ch_libs), (1, cy_libs)):
-            for lib in group:
-                for ori, sp in ((0, cst), (1, ~cst)):
-                    n = count(chrom_i, sp, a, b, lib)
-                    t[row] += np.bincount(2 * csid[valid] + ori, weights=n[valid], minlength=ncat)
+        """(n_libs, ncat) fragment sums per library, sense + antisense categories."""
+        t = np.zeros((len(libs_all), ncat))
+        for li, lib in enumerate(libs_all):
+            for ori, sp in ((0, cst), (1, ~cst)):
+                n = count(chrom_i, sp, a, b, lib)
+                t[li] += np.bincount(2 * csid[valid] + ori, weights=n[valid], minlength=ncat)
         return t
+
+    ich = list(range(len(ch_libs)))
+    icy = list(range(len(ch_libs), len(libs_all)))
+
+    def two(t, pair=None):
+        """(..., n_libs, ncat) -> (..., 2, ncat): chromatin and cytoplasm sums."""
+        c = ich if pair is None else [ich[pair]]
+        y = icy if pair is None else [icy[pair]]
+        return np.stack([t[..., c, :].sum(-2), t[..., y, :].sum(-2)], axis=-2)
 
     obs = tally(cc, cs, ce, np.ones(cc.size, bool))
     rng = np.random.default_rng(SEED)
-    win = np.zeros((K, 2, ncat))
+    win = np.zeros((K, len(libs_all), ncat))
     missing = 0.0
     groups = defaultdict(list)
     for i, key in enumerate(zip(cc.tolist(), cbin.tolist())):
@@ -288,9 +368,12 @@ def main():
                 if not idx.size:
                     continue
                 pool = pool_cb.get(key) if attempt < 30 else pool_b.get(key[1])
-                if pool is None or not pool.size:
+                if pool is None or not pool[0].size:
                     pool = pool_b.get(key[1])
-                t = pool[rng.integers(0, pool.size, idx.size)]
+                # tile chosen with probability proportional to its length
+                pidx, cum = pool
+                t = pidx[np.minimum(np.searchsorted(cum, rng.random(idx.size) * cum[-1], side="right"),
+                                    pidx.size - 1)]
                 st = tsa[t] + (rng.random(idx.size) * (tea[t] - tsa[t])).astype(np.int64)
                 st = np.minimum(st, sea[t] - L[idx])
                 ok = st >= ssa[t]
@@ -302,6 +385,20 @@ def main():
         win[k] = tally(wc, wa, wa + L, valid)
         if (k + 1) % 20 == 0:
             print("  %d / %d draws" % (k + 1, K), flush=True)
+
+    obs_lib, win_lib = obs, win
+    obs, win = two(obs_lib), two(win_lib)
+    obs_rep = [two(obs_lib, k) for k in range(npair)]
+    win_rep = [two(win_lib, k) for k in range(npair)]
+
+    def rep_excess(js):
+        out = []
+        for k in range(npair):
+            o = obs_rep[k][:, js].reshape(2, -1).sum(1)
+            w = win_rep[k][:, :, js].reshape(K, 2, -1).sum(2)
+            te = np.log2((o[0] + 0.5) / (o[1] + 0.5))
+            out.append(te - np.log2((w[:, 0] + 0.5) / (w[:, 1] + 0.5)).mean())
+        return out
 
     def stats(o, w):
         te = np.log2((o[0] + 0.5) / (o[1] + 0.5))
@@ -320,8 +417,11 @@ def main():
             r = dict(level="subfamily", unit=sub, family=fam,
                      orientation=("sense", "antisense")[ori], n_copies=int(ncopies[si]),
                      te_chr=int(o[0]), te_cyto=int(o[1]))
+            ok = tot >= MIN_FRAG and w.sum(1).mean() >= MIN_FRAG
             r.update(zip(("te_log2", "win_mean", "win_sd", "excess", "z", "p_emp"),
-                         stats(o, w) if tot >= MIN_FRAG else [float("nan")] * 6))
+                         stats(o, w) if ok else [float("nan")] * 6))
+            for k, x in enumerate(rep_excess([j]) if ok else [float("nan")] * npair):
+                r["excess_rep%d" % (k + 1)] = x
             rows.append(r)
     for fam in sorted({f for _, f in cats}):
         for ori in (0, 1):
@@ -331,9 +431,11 @@ def main():
                      n_copies=int(sum(ncopies[si] for si, (_, f) in enumerate(cats) if f == fam)),
                      te_chr=int(o[0]), te_cyto=int(o[1]))
             r.update(zip(("te_log2", "win_mean", "win_sd", "excess", "z", "p_emp"), stats(o, w)))
+            for k, x in enumerate(rep_excess(js)):
+                r["excess_rep%d" % (k + 1)] = x
             rows.append(r)
-    for ori in ("sense", "antisense"):
-        sel = [r for r in rows if r["level"] == "subfamily" and r["orientation"] == ori
+    for level, ori in [("subfamily", "sense"), ("subfamily", "antisense"), ("family", None)]:
+        sel = [r for r in rows if r["level"] == level and (ori is None or r["orientation"] == ori)
                and r["p_emp"] == r["p_emp"]]
         ps = sorted((r["p_emp"], i) for i, r in enumerate(sel))
         prev = 1.0
@@ -343,7 +445,8 @@ def main():
             sel[i]["padj"] = prev
 
     cols = ["level", "unit", "family", "orientation", "n_copies", "te_chr", "te_cyto",
-            "te_log2", "win_mean", "win_sd", "excess", "z", "p_emp", "padj"]
+            "te_log2", "win_mean", "win_sd", "excess"] + ["excess_rep%d" % (k + 1) for k in range(npair)] + [
+            "z", "p_emp", "padj"]
     os.makedirs(RES, exist_ok=True)
     out = os.path.join(RES, "intergenic_ref.tsv")
     with open(out, "w") as fh:

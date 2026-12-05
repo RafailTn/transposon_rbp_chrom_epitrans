@@ -32,17 +32,22 @@ OUT_BAM="$WORK/bam_len$LEN"
 command -v cutadapt >/dev/null || { echo "missing cutadapt" >&2; exit 1; }
 mkdir -p "$OUT_FQ"
 
-tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout; do
+tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout kit; do
     [[ "$sample" =~ $LEN_SAMPLES ]] || continue
     o2="$OUT_FQ/${sample}_2.fastq.gz"
-    [ -s "$o2" ] && { echo "== $sample already cut to $LEN"; continue; }
     for m in 1 2; do
         [ -s "$FQ/${sample}_$m.fastq.gz" ] || { echo "missing $FQ/${sample}_$m.fastq.gz -- run 01_trim.sh" >&2; exit 1; }
     done
+    # Stamped on LEN and the trimmed inputs: a re-trim re-cuts (and so realigns).
+    fp=$(fingerprint "$ROOT/src/25_len_equalise.sh" "len=$LEN" -- "$FQ/${sample}_1.fastq.gz" "$FQ/${sample}_2.fastq.gz")
+    if stamp_ok "$o2" "$fp"; then echo "== $sample already cut to $LEN"; continue; fi
     echo "== cutting $sample to $LEN nt"
     cutadapt -j "$THREADS" -l "$LEN" -m "$LEN" --pair-filter=any \
-        -o "$OUT_FQ/${sample}_1.fastq.gz" -p "$o2" \
+        -o "$OUT_FQ/${sample}_1.part.fastq.gz" -p "$OUT_FQ/${sample}_2.part.fastq.gz" \
         "$FQ/${sample}_1.fastq.gz" "$FQ/${sample}_2.fastq.gz" > "$OUT_FQ/${sample}.cutadapt.log"
+    mv "$OUT_FQ/${sample}_1.part.fastq.gz" "$OUT_FQ/${sample}_1.fastq.gz"
+    mv "$OUT_FQ/${sample}_2.part.fastq.gz" "$o2"
+    stamp_write "$o2" "$fp"
     grep -E 'Total read pairs|Pairs written' "$OUT_FQ/${sample}.cutadapt.log" | sed 's/^/    /'
 done
 

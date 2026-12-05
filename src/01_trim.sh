@@ -25,12 +25,24 @@
 # forced mismatches -- costing alignments and, worse for repeats, lowering the
 # score that decides between candidate loci. Takara's own guidance is to clip
 # them. Override per sample with CLIP_R2_<sample>=N, or for all with CLIP_R2_DEFAULT.
+#
+# The same 3 bases also end READ 1 whenever the insert is shorter than the read:
+# R1 runs through the insert, then the reverse complement of R2's 3 TSO bases,
+# then the adapter. Cutadapt would remove the adapter and leave those 3 bases,
+# forced mismatches again, on exactly the short fragments. So for kit=Takara
+# the R1 adapter is "NNN" + adapter, with min_overlap=6 for that adapter only:
+# with the default overlap of 3, "NNN" alone would match the last 3 bases of
+# every read and clip them all.
+#
+# Kit comes from the `kit` column of config/runs.tsv, not the sample name.
+# Outputs are stamped (paths.sh): changing an adapter, MINLEN, QUAL, a clip or
+# the input FASTQ redoes the sample; a truncated output is never reused.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/src/paths.sh"
-FQ="${1:-$ROOT/work/fastq}"
-OUT="${2:-$ROOT/work/fastq_trimmed}"
+FQ="${1:-$WORK/fastq}"
+OUT="${2:-$WORK/fastq_trimmed}"
 THREADS="${THREADS:-8}"
 
 A1="${ADAPTER_R1:-AGATCGGAAGAGCACACGTCTGAACTCCAGTCA}"
@@ -41,30 +53,36 @@ QUAL="${QUAL:-20}"
 command -v cutadapt >/dev/null || { echo "missing cutadapt" >&2; exit 1; }
 mkdir -p "$OUT"
 
-tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout; do
+tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout kit; do
     [ -z "${sample:-}" ] && continue
     o1="$OUT/${sample}_1.fastq.gz"
     o2="$OUT/${sample}_2.fastq.gz"
-    if [ -s "$o2" ]; then
-        echo "== $sample already trimmed, skipping"
-        continue
-    fi
     r1="$FQ/${sample}_1.fastq.gz"
     r2="$FQ/${sample}_2.fastq.gz"
     for f in "$r1" "$r2"; do
         [ -s "$f" ] || { echo "missing $f -- run 00_fetch.sh first" >&2; exit 1; }
     done
     var="CLIP_R2_${sample}"
-    case "$sample" in *Takara*) clip_def=3 ;; *) clip_def=0 ;; esac
+    case "$kit" in Takara) clip_def=3; a1="NNN${A1};min_overlap=6" ;;
+                   NEB)    clip_def=0; a1="$A1" ;;
+                   *) echo "unknown kit '$kit' for $sample in runs.tsv" >&2; exit 1 ;; esac
     clip="${!var:-${CLIP_R2_DEFAULT:-$clip_def}}"
-    echo "== trimming $sample (R2 5' clip: $clip nt)"
+    fp=$(fingerprint "$ROOT/src/01_trim.sh" "a1=$a1" "a2=$A2" "clip=$clip" "q=$QUAL" "m=$MINLEN" -- "$r1" "$r2")
+    if stamp_ok "$o2" "$fp"; then
+        echo "== $sample up to date, skipping"
+        continue
+    fi
+    echo "== trimming $sample (kit $kit; R1 adapter $a1; R2 5' clip: $clip nt)"
     cutadapt -j "$THREADS" \
-        -a "$A1" -A "$A2" \
+        -a "$a1" -A "$A2" \
         -U "$clip" \
         -q "$QUAL" -m "$MINLEN" \
         --pair-filter=any \
-        -o "$o1" -p "$o2" \
+        -o "$o1.part.fastq.gz" -p "$o2.part.fastq.gz" \
         "$r1" "$r2" > "$OUT/${sample}.cutadapt.log"
+    mv "$o1.part.fastq.gz" "$o1"
+    mv "$o2.part.fastq.gz" "$o2"
+    stamp_write "$o2" "$fp"
     grep -E 'Total read pairs|Pairs written|Reads with adapters' \
         "$OUT/${sample}.cutadapt.log" | sed 's/^/    /'
 done

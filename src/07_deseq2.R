@@ -1,5 +1,18 @@
 #!/usr/bin/env Rscript
-# Negative-binomial test for chromatin retention, per (subfamily, orientation).
+# Negative-binomial test per (subfamily, orientation) on TE-ONLY size factors.
+#
+# WHAT THIS IS. Size factors are DESeq2's median-of-ratios over TE subfamilies
+# only, so log2FoldChange is chromatin enrichment RELATIVE TO THE AVERAGE TE --
+# a ranking, not retention (cytoplasm carries ~20x fewer TE fragments per mapped
+# fragment; TE-only factors erase that). Retention calls come from the gene
+# normalisation in 11 and the per-gene tests of 17/18/22. Rows are sorted by the
+# Wald stat; log2FC_shrunk is DESeq2's normal-prior shrunken estimate (raw 2 v 2
+# log2FC is dominated by low-count noise at the extremes).
+#
+# Design: ~ fraction, unpaired. GEO does not say whether chromatin rep k and
+# cytoplasm rep k come from one fractionation; ~ replicate + fraction would
+# leave 1 residual df at 2 + 2. Libraries come from config/runs.tsv (kit
+# Takara, fraction chromatin_takara / cytoplasm_takara), not from name patterns.
 #
 # 06_enrich_chrrna.py stops at effect sizes on purpose. This supplies the p-value.
 # 2 vs 2 replicates over a few hundred count features is exactly what DESeq2's
@@ -37,9 +50,12 @@ tab <- read.delim(infile, check.names = FALSE)
 # 2 + 2 Takara libraries is the design. A line with one library per fraction
 # (MCF7) gets point estimates only: same size factors, log2FC of normalised
 # counts, lfcSE/pvalue/padj NA -- DESeq2 cannot estimate dispersion from n = 1.
-count_cols <- intersect(paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
-                                   "_cyto_Takara_rep1", "_cyto_Takara_rep2")), colnames(tab))
-frac <- ifelse(grepl("_chr_", count_cols), "chromatin", "cytoplasm")
+runs <- read.delim(file.path(root, "config", "runs.tsv"))
+runs <- runs[startsWith(runs$sample, paste0(cell, "_")) & runs$kit == "Takara" &
+             runs$fraction %in% c("chromatin_takara", "cytoplasm_takara"), ]
+count_cols <- intersect(runs$sample, colnames(tab))
+frac <- ifelse(runs$fraction[match(count_cols, runs$sample)] == "chromatin_takara",
+               "chromatin", "cytoplasm")
 if (!all(c("chromatin", "cytoplasm") %in% frac)) stop("need Takara chromatin and cytoplasm columns for ", cell)
 single <- any(table(frac) < 2)
 if (single) cat("one library per fraction: point estimates, no p-values\n")
@@ -84,6 +100,8 @@ for (orient in c("sense", "antisense")) {
     dds <- DESeq(dds, quiet = TRUE)
     r <- results(dds, contrast = c("fraction", "chromatin", "cytoplasm"))
     df <- as.data.frame(r)
+    shr <- lfcShrink(dds, coef = "fraction_chromatin_vs_cytoplasm", type = "normal", quiet = TRUE)
+    df$log2FC_shrunk <- shr$log2FoldChange
   }
   df$subfamily <- rownames(df)
   df$orientation <- orient
@@ -92,9 +110,10 @@ for (orient in c("sense", "antisense")) {
 }
 
 res <- do.call(rbind, out)
-res <- res[order(-res$log2FoldChange), ]
+if (!"log2FC_shrunk" %in% names(res)) res$log2FC_shrunk <- NA_real_
+res <- res[order(-ifelse(is.na(res$stat), res$log2FoldChange, res$stat)), ]
 cols <- c("subfamily", "orientation", "family", "baseMean",
-          "log2FoldChange", "lfcSE", "pvalue", "padj")
+          "log2FoldChange", "log2FC_shrunk", "lfcSE", "stat", "pvalue", "padj")
 res <- res[, cols]
 
 outfile <- file.path(res_dir, "chromatin_retention_deseq2.tsv")
@@ -102,5 +121,6 @@ write.table(res, outfile, sep = "\t", quote = FALSE, row.names = FALSE)
 cat("wrote ", outfile, "\n", sep = "")
 
 sig <- subset(res, !is.na(padj) & padj < 0.05 & log2FoldChange > 0)
-cat(sprintf("\n%d categories chromatin-retained at padj < 0.05\n", nrow(sig)))
+cat(sprintf("\n%d categories more chromatin-enriched than the average TE at padj < 0.05", nrow(sig)),
+    "(a ranking relative to TE composition, not retention)\n")
 print(utils::head(sig, 15), row.names = FALSE)

@@ -5,9 +5,10 @@
     python src/14_em_matrix.py
     Rscript src/07_deseq2.R results/em
 
-TEcount rows are genes (ENSG ids) and TEs named 'subfamily:family:class'. Only
-the TE rows go in the matrix; gene rows are identical between the sense and
-antisense runs and are written once to results/em/gene_counts_em.tsv.
+TEcount rows are genes (ENSG ids) and TEs named 'subfamily:family:class'; 13
+runs ONE combined EM per sample, where antisense subfamilies are named
+'<subfamily>_as'. TE rows go in the matrix split by orientation; gene rows
+(which share the EM with the TEs) go to results/em/gene_counts_em.tsv.
 
 Counts are EM-fractional; they are rounded, as DESeq2 needs integers.
 
@@ -17,9 +18,11 @@ import importlib.util
 import os
 import sys
 
+import paths  # noqa: E402  (src/paths.py)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-CNT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts_em")
+CNT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "counts_em")
 
 _spec = importlib.util.spec_from_file_location(
     "enrich", os.path.join(HERE, "06_enrich_chrrna.py"))
@@ -50,16 +53,17 @@ def main():
     os.makedirs(RES, exist_ok=True)
     mat, gmat = {}, {}
     for s in SAMPLES:
-        for orient in enrich.ORIENTS:
-            path = os.path.join(CNT, "%s.%s.cntTable" % (s, orient))
-            if not os.path.exists(path):
-                sys.exit("missing %s -- run 13_em_count.sh" % path)
-            te, genes = read_cnt(path)
-            for (sub, fam), v in te.items():
-                mat.setdefault((sub, orient, fam), {})[s] = v
-            if orient == "sense":
-                for g, v in genes.items():
-                    gmat.setdefault(g, {})[s] = v
+        # One combined TEcount run per sample (13): antisense rows are <sub>_as.
+        path = os.path.join(CNT, "%s.both.cntTable" % s)
+        if not os.path.exists(path):
+            sys.exit("missing %s -- run 13_em_count.sh" % path)
+        te, genes = read_cnt(path)
+        for (sub, fam), v in te.items():
+            orient = "antisense" if sub.endswith("_as") else "sense"
+            sub = sub[:-3] if orient == "antisense" else sub
+            mat.setdefault((sub, orient, fam), {})[s] = v
+        for g, v in genes.items():
+            gmat.setdefault(g, {})[s] = v
 
     with open(os.path.join(RES, "subfamily_counts.tsv"), "w") as fh:
         fh.write("subfamily\torientation\tfamily\t" + "\t".join(SAMPLES) + "\n")

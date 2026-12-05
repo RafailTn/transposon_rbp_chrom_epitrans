@@ -1,7 +1,7 @@
-family	cell	n_chr_libs	n_cyto_libs	n_genes	median_score	frac_positive
-alu	K562	2	2	8106	-0.5964	0.2839
-alu	T47D	2	2	8025	-0.3229	0.3915
-alu	MCF7	1	1	6032	-0.4402	0.3687
-l1	K562	2	2	5683	0.6477	0.6722
-l1	T47D	2	2	5740	0.4922	0.6274
-l1	MCF7	1	1	4364	0.5225	0.6334
+family	cell	n_chr_libs	n_cyto_libs	n_genes	n_undefined	n_inf	median_score	frac_positive	pooled_score
+alu	K562	2	2	5933	0	1251	-0.9547	0.3128	-2.4144
+alu	T47D	2	2	5063	0	1844	-0.2382	0.4701	-1.7325
+alu	MCF7	1	1	3630	0	1288	-0.4408	0.4441	-1.7334
+l1	K562	2	2	4445	0	1756	1.7855	0.7660	1.1353
+l1	T47D	2	2	4350	0	2106	2.2122	0.7370	0.6665
+l1	MCF7	1	1	3224	0	1778	inf	0.7754	0.9225

@@ -27,17 +27,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/src/paths.sh"
 
-BAMDIR="${1:-$ROOT/work/bam}"
-WORK="${2:-$ROOT/work/strand_check}"
+BAMDIR="${1:-$WORK/bam}"
+CHK="${2:-$WORK/strand_check}"
 TSV="${3:-$ROOT/results/strandedness.tsv}"
 THREADS="${THREADS:-8}"
 
 command -v featureCounts >/dev/null || { echo "missing featureCounts (subread)" >&2; exit 1; }
-mkdir -p "$WORK"
+mkdir -p "$CHK"
 
 # hg38, GENCODE spans. Approximate ends are fine: this is a ratio between two
 # strand settings over the same intervals, so a few hundred bp either way cancels.
-cat > "$WORK/housekeeping.saf" <<'EOF'
+cat > "$CHK/housekeeping.saf" <<'EOF'
 GeneID	Chr	Start	End	Strand
 GAPDH_plus	chr12	6534517	6538371	+
 RPL13A_plus	chr19	49487608	49492308	+
@@ -52,11 +52,11 @@ for bam in "$BAMDIR"/*.Aligned.sortedByCoord.out.bam; do
     s=$(basename "$bam" .Aligned.sortedByCoord.out.bam)
     for strand in 1 2; do
         featureCounts -M -F SAF -T "$THREADS" -p --countReadPairs -s "$strand" \
-            -a "$WORK/housekeeping.saf" \
-            -o "$WORK/${s}.s${strand}.txt" "$bam" >/dev/null 2>&1
+            -a "$CHK/housekeeping.saf" \
+            -o "$CHK/${s}.s${strand}.txt" "$bam" >/dev/null 2>&1
     done
-    c1=$(awk 'NR>2{n+=$NF} END{print n+0}' "$WORK/${s}.s1.txt")
-    c2=$(awk 'NR>2{n+=$NF} END{print n+0}' "$WORK/${s}.s2.txt")
+    c1=$(awk 'NR>2{n+=$NF} END{print n+0}' "$CHK/${s}.s1.txt")
+    c2=$(awk 'NR>2{n+=$NF} END{print n+0}' "$CHK/${s}.s2.txt")
     verdict=$(awk -v a="$c1" -v b="$c2" 'BEGIN{
         if (a==0 && b==0) { print "NO READS - check the BAM"; exit }
         hi = (a>b)? a : b; lo = (a>b)? b : a;
@@ -67,7 +67,11 @@ for bam in "$BAMDIR"/*.Aligned.sortedByCoord.out.bam; do
     }')
     printf "%-26s %10s %10s   %s\n" "$s" "$c1" "$c2" "$verdict"
     awk -v s="$s" -v a="$c1" -v b="$c2" 'BEGIN{
-        t = a + b; printf "%s\t%d\t%d\t%s\t%.5f\n", s, a, b, (a > b ? 1 : 2),
+        # strand 0 = not stranded enough to split (minority share above 1/6, i.e.
+        # ratio < 5); run_all.sh refuses anything but 2.
+        t = a + b; hi = (a > b ? a : b); lo = (a > b ? b : a)
+        st = (lo > 0 && hi / lo < 5) || t == 0 ? 0 : (a > b ? 1 : 2)
+        printf "%s\t%d\t%d\t%s\t%.5f\n", s, a, b, st,
         (t ? ((a < b ? a : b) / t) : -1) }' >> "$TSV"
 done
 

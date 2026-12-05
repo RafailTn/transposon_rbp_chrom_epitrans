@@ -1,0 +1,5 @@
+sample	gene_id	gene_name	fragments	share
+K562_chr_Takara_rep1	intron_plus		103148	0.52282
+K562_chr_Takara_rep1	intron_minus		94145	0.47718
+K562_cyto_Takara_rep1	intron_plus		3132	0.50877
+K562_cyto_Takara_rep1	intron_minus		3024	0.49123

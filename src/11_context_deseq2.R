@@ -14,10 +14,15 @@
 #     compositional on its own and erase exactly the between-context shift
 #     this split exists to show. Both 'te' and 'gene' factors are reported.
 #
-# For intron_* contexts, delta_vs_intron = log2FC(TE) - log2FC(baseline), where
-# the baseline is a pooled intron row fitted IN THE SAME MODEL, so it gets a
-# standard error and delta gets a Wald test (delta_se, delta_p, delta_padj; BH
-# within each model). The baseline matches the read channel:
+# For intron_* contexts, delta_vs_intron = log2FC(TE) - log2FC(baseline) comes
+# from a SECOND fit of the same TE rows in which the baseline enters as an
+# offset: normalizationFactors[i, j] = baseline_j / geomean(baseline). The TE
+# log2FC of that fit IS the delta, with its own SE and Wald p (delta_se,
+# delta_p). The baseline holds millions of fragments, so treating it as known
+# costs nothing. (The first version appended the baseline as an extra count row:
+# one row with 10^6-fold the depth of any TE row, inside the dispersion trend
+# fit, and inside the BH denominator of padj.) The baseline matches the read
+# channel:
 #
 #   host-strand channel   (sense of intron_same, antisense of intron_opp)
 #       -> 'intron'       host-intron fragments on the host strand
@@ -37,6 +42,11 @@
 # are random (see 05): read context results from the unique arm
 # (results[/<CELL>]/unique/, from work/counts_unique).
 #
+# FDR. One family per norm: padj is BH over every TE row of that norm across
+# contexts and orientations (the pooled 'all' context is its own family, as it
+# re-counts the same fragments), and delta_padj is BH over every intron row of
+# that norm. Libraries come from config/runs.tsv (kit, fraction).
+#
 # Usage: Rscript 11_context_deseq2.R [results_dir]
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -53,10 +63,12 @@ sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)
 # 2 + 2 is the design; one library per fraction (MCF7) gets point estimates
 # under the same fixed size factors, with lfcSE/pvalue/padj NA (no dispersion
 # from n = 1), so its summary has med_lfc / med_delta_intron but no up/down.
-count_cols <- intersect(paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
-                                   "_cyto_Takara_rep1", "_cyto_Takara_rep2")), colnames(tab))
-fraction <- factor(ifelse(grepl("_chr_", count_cols), "chromatin", "cytoplasm"),
-                   levels = c("cytoplasm", "chromatin"))
+runs <- read.delim(file.path(root, "config", "runs.tsv"))
+runs <- runs[startsWith(runs$sample, paste0(cell, "_")) & runs$kit == "Takara" &
+             runs$fraction %in% c("chromatin_takara", "cytoplasm_takara"), ]
+count_cols <- intersect(runs$sample, colnames(tab))
+fraction <- factor(ifelse(runs$fraction[match(count_cols, runs$sample)] == "chromatin_takara",
+                          "chromatin", "cytoplasm"), levels = c("cytoplasm", "chromatin"))
 if (nlevels(droplevels(fraction)) < 2) stop("need Takara chromatin and cytoplasm columns for ", cell)
 single <- any(table(fraction) < 2)
 if (single) cat("one library per fraction: point estimates, no p-values\n")
@@ -73,7 +85,21 @@ baseline_of <- function(ctx, orient) {
   host_strand <- (ctx == "intron_same") == (orient == "sense")
   if (host_strand) "intron" else "intron_anti"
 }
-BROW <- "__intron_baseline__"
+gmean <- function(x) exp(mean(log(x)))
+point_fit <- function(mat, nf) {
+  # n = 1 per fraction: log2 ratio of normalised counts (0.5 pseudocount), no test.
+  nm <- mat / nf
+  chr <- rowMeans(nm[, fraction == "chromatin", drop = FALSE])
+  cyt <- rowMeans(nm[, fraction == "cytoplasm", drop = FALSE])
+  data.frame(baseMean = rowMeans(nm), log2FoldChange = log2((chr + 0.5) / (cyt + 0.5)),
+             lfcSE = NA_real_, pvalue = NA_real_, row.names = rownames(mat))
+}
+nb_fit <- function(mat, nf) {
+  dds <- DESeqDataSetFromMatrix(mat, coldata, ~ fraction)
+  normalizationFactors(dds) <- nf
+  dds <- DESeq(dds, quiet = TRUE, fitType = if (nrow(mat) < 30) "mean" else "parametric")
+  as.data.frame(results(dds, contrast = c("fraction", "chromatin", "cytoplasm")))
+}
 
 out <- list()
 for (norm in c("te", "gene")) {
@@ -93,41 +119,23 @@ for (norm in c("te", "gene")) {
       if (sum(keep) < 2) next
       mat <- mat[keep, , drop = FALSE]
       base <- baseline_of(ctx, orient)
-      if (!is.na(base)) {
-        brow <- matrix(as.integer(sf[count_cols, base]), nrow = 1,
-                       dimnames = list(BROW, count_cols))
-        mat <- rbind(mat, brow)
-      }
-      if (single) {
-        nm <- sweep(mat, 2, s, "/")
-        chr <- rowMeans(nm[, fraction == "chromatin", drop = FALSE])
-        cyt <- rowMeans(nm[, fraction == "cytoplasm", drop = FALSE])
-        df <- data.frame(baseMean = rowMeans(nm), log2FoldChange = log2((chr + 0.5) / (cyt + 0.5)),
-                         lfcSE = NA_real_, pvalue = NA_real_, padj = NA_real_,
-                         row.names = rownames(mat))
-      } else {
-        dds <- DESeqDataSetFromMatrix(mat, coldata, ~ fraction)
-        sizeFactors(dds) <- s
-        dds <- DESeq(dds, quiet = TRUE, fitType = if (nrow(mat) < 30) "mean" else "parametric")
-        df <- as.data.frame(results(dds, contrast = c("fraction", "chromatin", "cytoplasm")))
-      }
+      fit <- if (single) point_fit else nb_fit
+      nf_sf <- matrix(s, nrow(mat), length(s), byrow = TRUE, dimnames = dimnames(mat))
+      df <- fit(mat, nf_sf)[, c("baseMean", "log2FoldChange", "lfcSE", "pvalue")]
       df$baseline <- base
       df$baseline_lfc <- NA_real_
       df$delta_vs_intron <- NA_real_
       df$delta_se <- NA_real_
       df$delta_p <- NA_real_
-      df$delta_padj <- NA_real_
       if (!is.na(base)) {
-        b <- df[BROW, ]
-        df <- df[rownames(df) != BROW, , drop = FALSE]
-        df$baseline_lfc <- b$log2FoldChange
-        df$delta_vs_intron <- df$log2FoldChange - b$log2FoldChange
-        if (!single) {
-          df$delta_se <- sqrt(df$lfcSE^2 + b$lfcSE^2)
-          z <- df$delta_vs_intron / df$delta_se
-          df$delta_p <- 2 * pnorm(-abs(z))
-          df$delta_padj <- p.adjust(df$delta_p, "BH")
-        }
+        bc <- sf[count_cols, base]
+        bn <- bc / s
+        df$baseline_lfc <- log2(mean(bn[fraction == "chromatin"]) / mean(bn[fraction == "cytoplasm"]))
+        nf_b <- matrix(bc / gmean(bc), nrow(mat), length(bc), byrow = TRUE, dimnames = dimnames(mat))
+        d <- fit(mat, nf_b)
+        df$delta_vs_intron <- d$log2FoldChange
+        df$delta_se <- d$lfcSE
+        df$delta_p <- d$pvalue
       }
       df$subfamily <- rownames(df)
       df$family <- sub$family[match(df$subfamily, sub$subfamily)]
@@ -140,6 +148,18 @@ for (norm in c("te", "gene")) {
 }
 
 res <- do.call(rbind, out)
+# One BH family per norm (the pooled 'all' context separately), see header.
+res$padj <- NA_real_
+res$delta_padj <- NA_real_
+fam <- paste(res$norm, res$context == "all")
+for (f in unique(fam)) {
+  i <- which(fam == f)
+  res$padj[i] <- p.adjust(res$pvalue[i], "BH")
+}
+for (nm in unique(res$norm)) {
+  i <- which(res$norm == nm & !is.na(res$delta_p))
+  res$delta_padj[i] <- p.adjust(res$delta_p[i], "BH")
+}
 cols <- c("norm", "context", "orientation", "subfamily", "family", "baseMean",
           "log2FoldChange", "lfcSE", "pvalue", "padj", "baseline", "baseline_lfc",
           "delta_vs_intron", "delta_se", "delta_p", "delta_padj")

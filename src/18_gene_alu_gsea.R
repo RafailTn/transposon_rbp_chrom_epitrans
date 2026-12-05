@@ -16,7 +16,14 @@
 # 11 had to solve. Positive = the Alu RNA is held on chromatin beyond the pre-mRNA
 # it sits in; negative = it leaves chromatin more readily than its introns.
 #
-# Genes are ranked by the Wald statistic and tested with fgsea against MSigDB
+# RANKING. GSEA ranks genes by score_shrunk, DESeq2's normal-prior shrunken
+# aluChr coefficient (lfcShrink type "normal"; apeglm is not in the env). The
+# Wald statistic (score / SE) grows with depth, so ranking on it made "most
+# deeply sequenced" a hidden axis of every enrichment; the shrunken score pulls
+# noisy genes to 0 instead. stat is still written. The msigdbr version goes into
+# the GSEA table (msigdbr_version) since gene sets change between releases.
+#
+# Genes are ranked as above and tested with fgsea against MSigDB
 # Hallmark, GO:BP and Reactome. The universe is the tested genes themselves
 # (expressed genes carrying unique-read-supported intronic Alus), so the generic
 # biases of where Alus sit -- long, GC-rich, highly expressed genes -- are already
@@ -91,7 +98,9 @@ fit_score <- function(tcnt, icnt, ids) {
   dds <- DESeqDataSetFromMatrix(mat, cd, ~ lib + type + aluChr)
   sizeFactors(dds) <- rep(sf, 2)
   dds <- DESeq(dds, quiet = TRUE)
-  results(dds, name = "aluChr")
+  r <- results(dds, name = "aluChr")
+  r$score_shrunk <- lfcShrink(dds, coef = "aluChr", type = "normal", quiet = TRUE)$log2FoldChange
+  r
 }
 
 expr0 <- as.matrix(tab0[, paste0("expr_", libs)])
@@ -121,11 +130,11 @@ for (g in setdiff(grp_cols, ref_col)) cov[[sub("^n_", "frac_", g)]] <- tab[[g]] 
 cov$log_expr_chr <- log10(rowMeans(nexpr[, 1:2]) + 1)
 cov$log_expr_cyto <- log10(rowMeans(nexpr[, 3:4]) + 1)
 cov[[paste0("log_", te, "_depth")]] <- log10(rowSums(alu) + 1)
-ok <- !is.na(r$stat)
-stat <- r$stat[ok]
+ok <- !is.na(r$stat) & !is.na(r$score_shrunk)
+stat <- r$score_shrunk[ok]         # the GSEA ranking metric (see header)
 names(stat) <- rownames(r)[ok]
 cv <- cov[ok, ]
-cat("\nSpearman of the statistic with covariates:\n")
+cat("\nSpearman of the ranking metric (score_shrunk) with covariates:\n")
 for (v in colnames(cv)) cat(sprintf("  %-14s %+.3f\n", v, cor(stat, cv[[v]], method = "spearman")))
 # Splines on the continuous covariates, linear in the lineage fractions.
 terms <- ifelse(grepl("^frac_", colnames(cv)), colnames(cv),
@@ -137,12 +146,12 @@ names(stat_adj) <- names(stat)
 
 genes_out <- data.frame(gene_id = tab$gene_id, gene_name = tab$gene_name,
                         n_te = n_te, baseMean = r$baseMean,
-                        score_log2 = r$log2FoldChange, lfcSE = r$lfcSE,
-                        stat = r$stat, padj = r$padj)
+                        score_log2 = r$log2FoldChange, score_shrunk = r$score_shrunk,
+                        lfcSE = r$lfcSE, stat = r$stat, padj = r$padj)
 names(genes_out)[3] <- paste0("n_", te)
 genes_out$stat_adj <- NA
 genes_out$stat_adj[ok] <- stat_adj
-write.table(genes_out[order(-genes_out$stat), ], file.path(res_dir, sprintf("gene_%s_retention.tsv", tag)),
+write.table(genes_out[order(-genes_out$score_shrunk), ], file.path(res_dir, sprintf("gene_%s_retention.tsv", tag)),
             sep = "\t", quote = FALSE, row.names = FALSE)
 
 # Per-lineage scores, same model and floors, each lineage's own reads only.
@@ -167,7 +176,7 @@ if (file.exists(gfile)) {
                 sum(rg$padj < 0.05 & rg$log2FoldChange < 0, na.rm = TRUE)))
     gres[[g]] <- data.frame(group = g, gene_id = x$gene_id[k], gene_name = tab0$gene_name[m[k]],
                             baseMean = rg$baseMean, score_log2 = rg$log2FoldChange,
-                            lfcSE = rg$lfcSE, stat = rg$stat, padj = rg$padj)
+                            score_shrunk = rg$score_shrunk, lfcSE = rg$lfcSE, stat = rg$stat, padj = rg$padj)
   }
   write.table(do.call(rbind, gres), file.path(res_dir, sprintf("gene_%s_group_retention.tsv", tag)),
               sep = "\t", quote = FALSE, row.names = FALSE)
@@ -197,7 +206,9 @@ for (which in c("raw", "adjusted")) {
 }
 gs <- do.call(rbind, all_res)
 gs <- gs[order(gs$statistic, gs$collection, gs$padj), ]
-write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge")],
+gs$msigdbr_version <- as.character(packageVersion("msigdbr"))
+write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge",
+                   "msigdbr_version")],
             file.path(res_dir, sprintf("gene_%s_gsea.tsv", tag)), sep = "\t", quote = FALSE, row.names = FALSE)
 
 cat(sprintf("\nuniverse: %d genes\n", length(stat)))

@@ -1,4 +1,2 @@
-unit	n_genes	obs_log2_mh	null_mean	null_sd	excess	z	p_emp	median_score18
-Alu	1187	-0.3598	0.0156	0.2036	-0.3754	-1.844	0.06394	0.1993
-aluJ	246	0.2546	0.0915	0.4257	0.1631	0.383	0.69431	0.0577
-aluS	647	-0.2910	0.0251	0.3133	-0.3160	-1.009	0.32967	0.0826
+unit	n_genes	obs_log2_mh	null_mean	null_sd	excess	excess_lo	excess_hi	excess_rep1	excess_rep2	p_emp	median_score18
+Alu	151	-0.2281	0.0239	0.2172	-0.2519	-0.6270	0.1028	-0.1220	-0.4770	0.24675	-0.9150

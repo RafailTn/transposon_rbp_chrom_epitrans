@@ -29,13 +29,15 @@ import importlib.util
 import os
 import sys
 
+import paths  # noqa: E402  (src/paths.py)
+
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts")
-GENES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "work", "gene_counts")
-CTX = os.path.join(ROOT, "data", "te_context.tsv")
+COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "counts")
+GENES = sys.argv[2] if len(sys.argv) > 2 else os.path.join(paths.WORK, "gene_counts")
+CTX = os.path.join(paths.DATA_DIR, "te_context.tsv")
 
 # Reuse the sample list and parsers from 06 rather than re-deriving them.
 _spec = importlib.util.spec_from_file_location(
@@ -83,10 +85,16 @@ def main():
     logg = np.log(gene)
     sf_gene = np.exp(np.median(logg - logg.mean(axis=0), axis=1))
     gm = np.exp(np.mean(np.log(list(te_total.values()))))
+    # The baseline is counted the same way as the TE arm: unique fragments for
+    # the unique arm, -M for the random-placement arm (09). BASELINE_ARM
+    # overrides; by default it follows the counts directory name.
+    arm = os.environ.get("BASELINE_ARM", "unique" if "unique" in os.path.basename(
+        os.path.normpath(COUNTS)) else "multi")
+    print("baseline arm: %s" % arm)
     intron = {s: sum(enrich.read_counts(
-        os.path.join(GENES, "%s.intron.txt" % s)).values()) for s in SAMPLES}
+        os.path.join(GENES, "%s.intron.%s.txt" % (s, arm))).values()) for s in SAMPLES}
     intron_anti = {s: sum(enrich.read_counts(
-        os.path.join(GENES, "%s.intron_anti.txt" % s)).values()) for s in SAMPLES}
+        os.path.join(GENES, "%s.intron_anti.%s.txt" % (s, arm))).values()) for s in SAMPLES}
 
     with open(os.path.join(RES, "size_factors.tsv"), "w") as fh:
         fh.write("sample\tsf_te\tsf_gene\tintron\tintron_anti\n")

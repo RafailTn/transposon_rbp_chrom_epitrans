@@ -27,16 +27,28 @@ sense-oriented reads. Combined with the read orientation from the two SAFs this
 gives e.g. 'sense reads of intron_same TEs' = host pre-mRNA running through the
 TE in its own direction.
 
+CLEAN BASELINE (baseline_mask, shared with 17 so the pooled and the per-gene
+baselines are the same object). Intronic baseline = host gene body minus:
+  - every RepeatMasker repeat, any class, either strand (hg38_rmsk.txt.gz).
+    Without it the "intron" rows contained TE copies: randomly placed TE
+    multimappers became baseline signal, and the TE row being tested was partly
+    counted inside its own baseline;
+  - exons of EVERY gene type on BOTH strands, widened by EXON_MARGIN (the TE side
+    uses the same both-strand rule for exon_flank, so both are cleaned alike);
+  - the rDNA block;
+  - anti baseline only: gene bodies of EVERY gene type on the opposite strand,
+    padded by ANTI_PAD (default 2 kb; 3' ends run past annotation). The first
+    version removed only protein_coding/lncRNA bodies with no pad and left
+    ~3,000 processed pseudogenes, ~550 misc_RNA (7SL/Y RNA), ~530 snRNA and
+    rRNA pseudogenes on the counted strand -- cytoplasmic RNA that made the anti
+    baseline look exported (+0.8 log2 vs +4.1 for host-strand introns).
+Both baselines are counted on unique fragments for the unique arm (09).
+
 Writes:
   data/te_context.tsv      gene_id  context
-  data/gencode_intron_anti.saf  the same intervals minus every gene body on the
-                           OPPOSITE strand, for the host-opposite baseline (see
-                           11): reads antisense to a host intron there can only
-                           be non-host transcription, not another gene's pre-mRNA
-  data/gencode_intron.saf  per-strand merged intronic intervals (gene body minus
-                           exons of all gene types on that strand, each widened
-                           by EXON_MARGIN; primary chromosomes only; rDNA
-                           masked), for 09_gene_count.sh
+  data/gencode_intron.saf  per-strand merged intronic intervals, host strand
+  data/gencode_intron_anti.saf  the anti baseline, same strand label (09 counts
+                           it with the strand flipped)
 
 Usage: 08_context.py [gencode.gtf.gz] [datadir]
 """
@@ -51,7 +63,7 @@ import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 GTF = sys.argv[1] if len(sys.argv) > 1 else paths.GTF
-DATA = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "data")
+DATA = sys.argv[2] if len(sys.argv) > 2 else paths.DATA_DIR
 KEY = os.path.join(DATA, "te_copy_key.tsv")
 
 GENE_TYPES = {"protein_coding", "lncRNA"}
@@ -72,6 +84,8 @@ RDNA_MASK = [("chr21", 8000000, 8500000)]
 # they get their own context, exon_flank, and intron_* TEs are compared with a
 # baseline cleaned the same way.
 EXON_MARGIN = int(os.environ.get("EXON_MARGIN", "300"))
+ANTI_PAD = int(os.environ.get("ANTI_PAD", "2000"))
+RMSK = os.environ.get("RMSK", os.path.join(paths.REF_DIR, "hg38_rmsk.txt.gz"))
 
 
 def attr(attrs, name):
@@ -130,6 +144,66 @@ class Index:
             return False
         i = bisect.bisect_right(st, pos) - 1
         return i >= 0 and self.ends[(chrom, strand)][i] >= pos
+
+
+def load_rmsk(path=RMSK):
+    """Every RepeatMasker record, merged per chromosome, 1-based inclusive."""
+    rep = defaultdict(list)
+    with gzip.open(path, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.split("\t", 8)
+            rep[f[5]].append([int(f[6]) + 1, int(f[7])])
+    return {c: merge(v) for c, v in rep.items()}
+
+
+def load_genes_all(gtf=None):
+    """Gene bodies and exons of EVERY gene type, per (chrom, strand)."""
+    gtf = gtf or GTF
+    bodies, exons_ = defaultdict(list), defaultdict(list)
+    opener = gzip.open if gtf.endswith(".gz") else open
+    with opener(gtf, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.split("\t", 8)
+            if f[2] == "gene":
+                bodies[(f[0], f[6])].append([int(f[3]), int(f[4])])
+            elif f[2] == "exon":
+                exons_[(f[0], f[6])].append([int(f[3]), int(f[4])])
+    return ({k: merge(v) for k, v in bodies.items()}, {k: merge(v) for k, v in exons_.items()})
+
+
+class Baseline:
+    """Clean-baseline masks (see the docstring), built once per run.
+
+    mask(chrom, strand, anti) -> merged 1-based intervals to subtract from a host
+    gene body on `strand`. anti=True adds the opposite strand's gene bodies of
+    every type, padded by ANTI_PAD. anti_bodies(chrom, strand) gives those padded
+    bodies alone (17 drops copies that overlap them)."""
+
+    def __init__(self, gtf=None, rmsk=RMSK, margin=EXON_MARGIN, pad=ANTI_PAD):
+        self.bodies, self.exons = load_genes_all(gtf)
+        self.rmsk = load_rmsk(rmsk)
+        self.margin, self.pad = margin, pad
+        self._cache = {}
+
+    def anti_bodies(self, chrom, strand):
+        other = "-" if strand == "+" else "+"
+        return merge([[max(1, a - self.pad), b + self.pad] for a, b in self.bodies.get((chrom, other), [])])
+
+    def mask(self, chrom, strand, anti=False):
+        key = (chrom, strand, anti)
+        if key not in self._cache:
+            m = list(self.rmsk.get(chrom, []))
+            for st in ("+", "-"):
+                m += [[max(1, a - self.margin), b + self.margin] for a, b in self.exons.get((chrom, st), [])]
+            m += [[a, b] for mc, a, b in RDNA_MASK if mc == chrom]
+            if anti:
+                m += self.anti_bodies(chrom, strand)
+            self._cache[key] = merge(m)
+        return self._cache[key]
 
 
 def main():
@@ -213,8 +287,8 @@ def main():
             out.write("%s\t%s\n" % (gid, ctx))
     out.close()
 
-    # Introns: gene body minus every exon (plus EXON_MARGIN) on the same strand,
-    # so an intron of one isoform that is an exon of another counts as exon.
+    # Introns: gene body minus the clean-baseline mask (see Baseline).
+    base = Baseline()
     saf = open(os.path.join(DATA, "gencode_intron.saf"), "w")
     saf.write("GeneID\tChr\tStart\tEnd\tStrand\n")
     n = 0
@@ -223,9 +297,7 @@ def main():
         if not chrom.startswith("chr") or chrom == "chrM":
             continue
         name = "intron_plus" if strand == "+" else "intron_minus"
-        mask = merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
-                     + [[ms, me] for mc, ms, me in RDNA_MASK if mc == chrom])
-        for s, e in subtract(merge(genes[k]), mask):
+        for s, e in subtract(merge(genes[k]), base.mask(chrom, strand)):
             saf.write("%s\t%s\t%d\t%d\t%s\n" % (name, chrom, s, e, strand))
             n += 1
     saf.close()
@@ -242,10 +314,7 @@ def main():
         if not chrom.startswith("chr") or chrom == "chrM":
             continue
         name = "intron_plus" if strand == "+" else "intron_minus"
-        mask = merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
-                     + [[ms, me] for mc, ms, me in RDNA_MASK if mc == chrom]
-                     + [list(x) for x in genes.get((chrom, flip[strand]), [])])
-        for s, e in subtract(merge(genes[k]), mask):
+        for s, e in subtract(merge(genes[k]), base.mask(chrom, strand, anti=True)):
             saf.write("%s\t%s\t%d\t%d\t%s\n" % (name, chrom, s, e, strand))
             na += 1
     saf.close()

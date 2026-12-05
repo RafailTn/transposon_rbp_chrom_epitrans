@@ -1,0 +1,5 @@
+sample	gene_id	gene_name	fragments	share
+T47D_chr_Takara_rep1	intron_plus		136019	0.55363
+T47D_chr_Takara_rep1	intron_minus		109665	0.44637
+T47D_cyto_Takara_rep1	intron_plus		3027	0.52809
+T47D_cyto_Takara_rep1	intron_minus		2705	0.47191

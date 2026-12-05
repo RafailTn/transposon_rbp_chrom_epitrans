@@ -1,6 +1,14 @@
 #!/usr/bin/env python
-"""Aggregate featureCounts output to (subfamily, orientation) and score chromatin
-retention of L1 / Alu / SVA, per cell line.
+"""Aggregate featureCounts output to (subfamily, orientation): the count matrix
+for 07 and a TE-composition RANKING, per cell line.
+
+WHAT THE RATIO HERE IS -- AND IS NOT. Size factors here are total TE-assigned
+fragments, so log2_rel_TE says whether a subfamily is more chromatin-enriched
+than the AVERAGE TE, not whether it is chromatin-retained. Cytoplasm carries ~20x
+fewer TE fragments per mapped fragment than chromatin; TE-only factors erase
+that. Retention statements come from the gene-normalised models of 10/11 and
+the per-gene tests of 17/18/22. (Earlier versions labelled these columns
+"log2_retention" and printed "chromatin-retained" lists.)
 
 CELL LINE. CELL (default K562) picks the runs.tsv samples named <CELL>_*;
 outputs go to results/ for K562 and results/<CELL>/ otherwise. 10, 14 and 15
@@ -21,11 +29,9 @@ represented in chromatin RNA" is close to a restatement of Alu copy number. The
 Takara chromatin/cytoplasm pair supplies the matched denominator, the same role
 TT-Seq played for MINT-Seq:
 
-    retention = log2( chromatin_takara / cytoplasm_takara )
+    log2_rel_TE = log2( chromatin_takara / cytoplasm_takara ), TE-normalised
 
-A subfamily high on this axis is retained on chromatin rather than exported,
-which is the interesting property for a TE transcript. The NEB chrRNA samples are
-carried through as an independent check that the Takara chromatin fraction agrees
+The NEB chrRNA samples are carried through as an independent check that the Takara chromatin fraction agrees
 with the primary chrRNA libraries.
 
 STATISTICS. 2 vs 2 replicates over ~183 subfamilies x 2 orientations is a
@@ -36,10 +42,18 @@ and a per-replicate-pair concordance flag, which are the parts that can be
 computed exactly and checked. Do not quote the log2FC here as significant on its
 own -- pair it with the DESeq2 q-value.
 
+REPLICATES. Chromatin rep k and cytoplasm rep k are paired by replicate number
+for the per-pair ratios; GEO does not state whether they come from one
+fractionation, so 07 fits them unpaired (~ fraction). rep_diff = |rep1 - rep2|;
+reps_concordant = same sign AND both |l| > 0.5 (a sign-only flag called +0.01 vs
+-0.01 discordant and +0.01 vs +5 concordant).
+
 Usage: 06_enrich_chrrna.py <counts_dir> [results_dir]
 """
 import os
 import sys
+
+import paths  # noqa: E402  (src/paths.py)
 
 import numpy as np
 
@@ -48,9 +62,9 @@ ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
 CELL = os.environ.get("CELL", "K562")
 # K562 keeps the original results/ layout; other lines get their own folder.
 RES_CELL = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
-COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "counts")
+COUNTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "counts")
 RES = sys.argv[2] if len(sys.argv) > 2 else RES_CELL
-KEY = os.path.join(ROOT, "data", "te_copy_key.tsv")
+KEY = os.path.join(paths.DATA_DIR, "te_copy_key.tsv")
 
 # runs.tsv fraction -> group label used below. Read from runs.tsv so the sample
 # list cannot drift from the one 00-05 iterate over.
@@ -142,8 +156,11 @@ def main():
     # Deliberately not a genome-wide total -- the analysis lives entirely inside
     # the TE compartment, and a genome-wide factor would import gene-level
     # composition shifts between the chromatin and cytoplasmic fractions.
+    # The geometric mean is over the Takara libraries only (NEB is descriptive
+    # and would shift the scale on which eps shrinks the ratios).
     total = {s: sum(libsize[(s, o)] for o in ORIENTS) for s, _, _ in SAMPLES}
-    gm = np.exp(np.mean(np.log([v for v in total.values() if v > 0])))
+    tak = [total[s] for s, g, _ in SAMPLES if g in ("chromatin", "cytoplasm") and total[s] > 0]
+    gm = np.exp(np.mean(np.log(tak)))
     sf = {s: total[s] / gm for s in total}
     print("\nsize factors (total TE-assigned reads / geometric mean):")
     for s, _, _ in SAMPLES:
@@ -193,16 +210,18 @@ def main():
             "n_copies_with_reads": len(support.get((sub, orient), ())),
             "chr_mean": 0.5 * (c1 + c2), "cyto_mean": 0.5 * (y1 + y2),
             "chrRNA_neb_mean": chr_nb,
-            "log2_retention_rep1": l1, "log2_retention_rep2": "NA" if single else l2,
-            "log2_retention": 0.5 * (l1 + l2),
-            "reps_agree": "NA" if single else ("yes" if (l1 > 0) == (l2 > 0) else "NO"),
+            "log2_rel_TE_rep1": l1, "log2_rel_TE_rep2": "NA" if single else l2,
+            "log2_rel_TE": 0.5 * (l1 + l2),
+            "rep_diff": "NA" if single else abs(l1 - l2),
+            "reps_concordant": "NA" if single else (
+                "yes" if (l1 > 0) == (l2 > 0) and min(abs(l1), abs(l2)) > 0.5 else "no"),
         })
 
     cols = ["subfamily", "orientation", "family", "n_copies_with_reads",
             "chr_mean", "cyto_mean", "chrRNA_neb_mean",
-            "log2_retention_rep1", "log2_retention_rep2", "log2_retention",
-            "reps_agree"]
-    rows.sort(key=lambda r: -r["log2_retention"])
+            "log2_rel_TE_rep1", "log2_rel_TE_rep2", "log2_rel_TE",
+            "rep_diff", "reps_concordant"]
+    rows.sort(key=lambda r: -r["log2_rel_TE"])
     out = os.path.join(RES, "chromatin_retention.tsv")
     with open(out, "w") as fh:
         fh.write("\t".join(cols) + "\n")
@@ -212,19 +231,20 @@ def main():
                 for c in cols) + "\n")
     print("wrote %s" % out)
 
-    disagree = sum(1 for r in rows if r["reps_agree"] == "NO")
-    print("\n%d/%d categories have replicate pairs disagreeing in sign"
-          % (disagree, len(rows)))
-    print("\ntop 15 chromatin-retained (replicate-concordant, >=20 copies with reads):")
+    conc = sum(1 for r in rows if r["reps_concordant"] == "yes")
+    print("\n%d/%d categories replicate-concordant (same sign, both |log2| > 0.5)"
+          % (conc, len(rows)))
+    print("\nRANKING relative to TE composition, not retention (see docstring);")
+    print("top 15 (replicate-concordant, >=20 copies with reads):")
     print("  %-12s %-10s %-5s %8s %9s %9s"
-          % ("subfamily", "orient", "fam", "copies", "log2ret", "cyto"))
+          % ("subfamily", "orient", "fam", "copies", "relTE", "cyto"))
     shown = 0
     for r in rows:
-        if r["reps_agree"] == "NO" or r["n_copies_with_reads"] < 20:
+        if r["reps_concordant"] == "no" or r["n_copies_with_reads"] < 20:
             continue
         print("  %-12s %-10s %-5s %8d %9.3f %9.1f"
               % (r["subfamily"], r["orientation"], r["family"],
-                 r["n_copies_with_reads"], r["log2_retention"], r["cyto_mean"]))
+                 r["n_copies_with_reads"], r["log2_rel_TE"], r["cyto_mean"]))
         shown += 1
         if shown >= 15:
             break

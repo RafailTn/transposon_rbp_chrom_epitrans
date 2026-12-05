@@ -36,19 +36,32 @@ get() {   # get <url> <dest>
         mv "$2.part" "$2"
     fi
 }
+# config/expected_md5.tsv (tracked) holds the md5 of every input that has no
+# published checksum (UCSC rmsk, the built TE GTF, the GEO tables), as observed
+# on 2026-12-03. A mismatch means upstream changed the file: stop, unless
+# ALLOW_MD5_CHANGE=1, in which case the new md5 is reported and the README's
+# results must be treated as from a different input.
+EXPECTED="$ROOT/config/expected_md5.tsv"
 record() {   # record <path> <url> <published md5 or ->
-    local obs; obs=$(md5sum "$1" | cut -d' ' -f1)
+    local obs exp; obs=$(md5sum "$1" | cut -d' ' -f1)
     if [ "$3" != "-" ] && [ "$obs" != "$3" ]; then
         echo "MD5 MISMATCH for $1: published $3, observed $obs" >&2; exit 1
     fi
-    grep -v -F "$1	" "$SOURCES" > "$SOURCES.tmp" || true
-    printf "%s\t%s\t%s\t%s\n" "$1" "$2" "$3" "$obs" >> "$SOURCES.tmp"
+    exp=$(awk -F'\t' -v f="$(basename "$1")" '$1 == f {print $2}' "$EXPECTED" 2>/dev/null || true)
+    if [ -n "$exp" ] && [ "$obs" != "$exp" ]; then
+        echo "MD5 CHANGED for $(basename "$1"): expected $exp (config/expected_md5.tsv), observed $obs" >&2
+        [ "${ALLOW_MD5_CHANGE:-0}" = 1 ] || exit 1
+    fi
+    local rel="${1#$ROOT/}"
+    grep -v -F "$rel	" "$SOURCES" > "$SOURCES.tmp" || true
+    printf "%s\t%s\t%s\t%s\n" "$rel" "$2" "$3" "$obs" >> "$SOURCES.tmp"
     mv "$SOURCES.tmp" "$SOURCES"
     echo "   ok $(basename "$1")  $obs"
 }
 
 # --- GENCODE 47 -----------------------------------------------------------------
-curl -fsSL "$GENCODE_URL/MD5SUMS" -o "$REF_DIR/MD5SUMS.gencode47"
+# The checksum list is kept once fetched, so a rerun with every file present needs no network.
+get "$GENCODE_URL/MD5SUMS" "$REF_DIR/MD5SUMS.gencode47"
 for f in gencode.v47.primary_assembly.annotation.gtf.gz GRCh38.primary_assembly.genome.fa.gz; do
     get "$GENCODE_URL/$f" "$REF_DIR/$f"
     pub=$(awk -v f="$f" '$2 == f {print $1}' "$REF_DIR/MD5SUMS.gencode47")
@@ -65,8 +78,17 @@ fi
 # --- RepeatMasker -> canonical TE GTF ----------------------------------------------
 get "$RMSK_URL" "$REF_DIR/hg38_rmsk.txt.gz"
 record "$REF_DIR/hg38_rmsk.txt.gz" "$RMSK_URL" "-"
-if [ ! -s "$TE_GTF" ]; then
-    bash "$ROOT/src/rmsk_to_canonical_gtf.sh" "$REF_DIR/hg38_rmsk.txt.gz" "$TE_GTF"
+# Rebuilt when rmsk or the converter changes (stamp), not only when missing. An
+# identical rebuild keeps the old file (and its mtime), so downstream stamps hold.
+fp=$(fingerprint "$ROOT/src/rmsk_to_canonical_gtf.sh" -- "$REF_DIR/hg38_rmsk.txt.gz")
+if ! stamp_ok "$TE_GTF" "$fp"; then
+    bash "$ROOT/src/rmsk_to_canonical_gtf.sh" "$REF_DIR/hg38_rmsk.txt.gz" "$TE_GTF.part"
+    if [ -s "$TE_GTF" ] && cmp -s "$TE_GTF" "$TE_GTF.part"; then
+        rm -f "$TE_GTF.part"
+    else
+        mv "$TE_GTF.part" "$TE_GTF"
+    fi
+    stamp_write "$TE_GTF" "$fp"
 fi
 record "$TE_GTF" "built by src/rmsk_to_canonical_gtf.sh" "-"
 

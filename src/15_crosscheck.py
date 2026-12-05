@@ -13,11 +13,21 @@ results/crosscheck_*.tsv.
         summed by name prefix vs our >= 5 kb copies summed per subfamily);
      c. full-length L1 retention, log2(chromatin/cytoplasm) on gene totals,
         computed the same way on both sides.
-2. Random-placement arm (results/) vs EM arm (results/em/): per-category
-   log2FC agreement; categories with |delta| > 1 are quantification-sensitive.
+2. Arms, per-category log2FC agreement (|delta| > 1 = sensitive):
+     random (results/) vs cap100 (results/cap100/): reads with > 100 loci,
+       which only the 10,000-cap random arm keeps -- read-loss sensitivity;
+     cap100 vs EM (results/em/): same reads, random vs EM placement --
+       quantification sensitivity;
+     random vs EM: the two together (the only comparison earlier versions made).
 3. NEB chrRNA vs Takara chromatin: antisense share of TE fragments, and the
    per-subfamily sense/antisense ratio agreement (the open question from the
    v1 review).
+
+Rank correlations are Spearman with average ranks over the UNION of
+subfamilies (absent = 0). The authors' L1 loci are rows named <subfamily>_<n>;
+gene symbols that merely start with "L1" (L1CAM, L1TD1) stay genes. Check c
+reports rho only: the sign of a gene-normalised L1 ratio is positive almost
+everywhere, so sign agreement carries no information.
 
 CELL (default K562) picks the <CELL>_* samples and the default results dirs
 (results/ for K562, results/<CELL>/ otherwise). Check 3 is skipped for a line
@@ -43,9 +53,21 @@ CELL = os.environ.get("CELL", "K562")
 _RES_CELL = os.path.join(ROOT, "results") if CELL == "K562" else os.path.join(ROOT, "results", CELL)
 RES = sys.argv[1] if len(sys.argv) > 1 else _RES_CELL
 RES_EM = sys.argv[2] if len(sys.argv) > 2 else os.path.join(_RES_CELL, "em")
+RES_CAP = os.path.join(_RES_CELL, "cap100")
+L1_LOCUS = re.compile(r"^(L1\w*?)_\d+$")
+
+
+def fractions():
+    with open(os.path.join(ROOT, "config", "runs.tsv")) as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+        return {r["sample"]: r["fraction"] for r in
+                (dict(zip(head, l.rstrip("\n").split("\t"))) for l in fh if l.strip())}
+
+
+FRACTION = fractions()
 GEO = paths.GEO_DIR
-GENES = os.path.join(ROOT, "work", "gene_counts")
-COUNTS = os.path.join(ROOT, "work", "counts")
+GENES = os.path.join(paths.WORK, "gene_counts")
+COUNTS = os.path.join(paths.WORK, "counts")
 GTF = paths.GTF
 FL_MIN = 5000
 
@@ -67,10 +89,21 @@ def enrich_counts(path):
     return out
 
 
+def ranks(x):
+    x = np.asarray(x, float)
+    order = np.argsort(x, kind="mergesort")
+    r = np.empty(x.size)
+    xs = x[order]
+    b = np.r_[0, np.flatnonzero(np.diff(xs)) + 1, x.size]
+    for a, c in zip(b[:-1], b[1:]):
+        r[order[a:c]] = (a + c - 1) / 2                # average rank over ties
+    return r
+
+
 def spearman(a, b):
-    ra = np.argsort(np.argsort(a))
-    rb = np.argsort(np.argsort(b))
-    return float(np.corrcoef(ra, rb)[0, 1])
+    if len(a) < 3:
+        return float("nan")
+    return float(np.corrcoef(ranks(a), ranks(b))[0, 1])
 
 
 def fnum(x):
@@ -125,7 +158,7 @@ def check_geo(rows_out):
                     if n:
                         ours[n] = ours.get(n, 0.0) + float(f[-1])
             theirs = {k: v for k, v in geo[s].items()
-                      if not k.startswith("__") and not k.startswith("L1")}
+                      if not k.startswith("__") and not L1_LOCUS.match(k)}
             shared = [g for g in theirs if g in ours and ours[g] > 0 and theirs[g] > 0]
             to, tt = sum(ours.values()), sum(theirs.values())
             a = np.log2([ours[g] / to * 1e6 + 1 for g in shared])
@@ -139,7 +172,7 @@ def check_geo(rows_out):
     # (L1HS 332 vs 356, L1PA2 1105 vs 1165, L1M1 65 vs 66). So sum OUR per-copy
     # sense counts over copies >= FL_MIN only, not the whole subfamily.
     key = {}
-    with open(os.path.join(ROOT, "data", "te_copy_key.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_copy_key.tsv")) as fh:
         next(fh)
         for line in fh:
             f = line.rstrip("\n").split("\t")
@@ -160,31 +193,34 @@ def check_geo(rows_out):
     for s in samples:
         agg = {}
         for k, v in geo[s].items():
-            if k.startswith("L1"):
-                sub = re.sub(r"_\d+$", "", k)
-                agg[sub] = agg.get(sub, 0.0) + v
+            m = L1_LOCUS.match(k)
+            if m:
+                agg[m.group(1)] = agg.get(m.group(1), 0.0) + v
         geo_sub[s] = agg
-        shared = sorted(x for x in agg if x in ours[s])
-        rho = spearman([agg[x] for x in shared], [ours[s][x] for x in shared])
+        shared = sorted(set(agg) | set(ours[s]))
+        rho = spearman([agg.get(x, 0.0) for x in shared], [ours[s].get(x, 0.0) for x in shared])
         print("     %-26s rho=%.3f  (n=%d subfamilies)" % (s, rho, len(shared)))
         rows_out.append(("geo_L1_abundance", s, "spearman", "%.4f" % rho))
 
     # c. Retention direction on the same full-length L1 set, both sides
     # normalised to their own gene totals so the denominators are alike.
     def lfc(tab, gtot, sub):
-        c = sum(tab[s].get(sub, 0.0) / gtot[s] for s in samples if "_chr_Takara" in s)
-        y = sum(tab[s].get(sub, 0.0) / gtot[s] for s in samples if "_cyto_" in s)
+        c = sum(tab[s].get(sub, 0.0) / gtot[s] for s in samples
+                if FRACTION.get(s) == "chromatin_takara")
+        y = sum(tab[s].get(sub, 0.0) / gtot[s] for s in samples
+                if FRACTION.get(s) == "cytoplasm_takara")
         return c, y
 
     geo_gtot = {s: sum(v for k, v in geo[s].items()
-                       if not k.startswith("__") and not k.startswith("L1")) for s in samples}
+                       if not k.startswith("__") and not L1_LOCUS.match(k)) for s in samples}
     our_gtot = {s: sum(enrich_counts(os.path.join(GENES, "%s.genes.txt" % s)).values())
                 for s in samples} if os.path.isdir(GENES) else None
     if our_gtot is None:
         print("  c. skipped (no %s)" % GENES)
         return
     t_l, o_l, kept = [], [], []
-    for x in sorted(set(geo_sub[samples[0]]) & set(ours[samples[0]])):
+    allsub = set().union(*[set(geo_sub[s]) | set(ours[s]) for s in samples])
+    for x in sorted(allsub):
         tc, ty = lfc(geo_sub, geo_gtot, x)
         oc, oy = lfc(ours, our_gtot, x)
         if min(tc, ty, oc, oy) <= 0:
@@ -193,44 +229,49 @@ def check_geo(rows_out):
         o_l.append(math.log2(oc / oy))
         kept.append(x)
     rho = spearman(t_l, o_l)
-    agree = float(np.mean(np.sign(t_l) == np.sign(o_l)))
     print("  c. full-length L1 log2(chromatin/cytoplasm), gene-normalised: Spearman %.3f, "
-          "sign agreement %.0f%%, median theirs %.2f vs ours %.2f (n=%d)"
-          % (rho, 100 * agree, np.median(t_l), np.median(o_l), len(kept)))
+          "median theirs %.2f vs ours %.2f (n=%d; subfamilies with reads on both sides)"
+          % (rho, np.median(t_l), np.median(o_l), len(kept)))
     rows_out.append(("geo_L1_retention", "all", "spearman", "%.4f" % rho))
-    rows_out.append(("geo_L1_retention", "all", "sign_agreement", "%.4f" % agree))
 
 
-def check_arms(rows_out):
-    p_em = os.path.join(RES_EM, "chromatin_retention_deseq2.tsv")
-    if not os.path.exists(p_em):
-        print("== 2. EM arm: %s missing, skipped" % p_em)
+def compare_arms(rows_out, name, pa, pb, la, lb, out_name):
+    if not (os.path.exists(pa) and os.path.exists(pb)):
+        print("  %-16s skipped (missing %s)" % (name, pa if not os.path.exists(pa) else pb))
         return
-    a = {(r["subfamily"], r["orientation"]): r
-         for r in read_tsv(os.path.join(RES, "chromatin_retention_deseq2.tsv"))}
-    b = {(r["subfamily"], r["orientation"]): r for r in read_tsv(p_em)}
-    print("== 2. random-placement vs EM arm")
-    out = open(os.path.join(RES, "crosscheck_arms.tsv"), "w")
-    out.write("subfamily\torientation\tfamily\tlfc_random\tpadj_random\tlfc_em\tpadj_em\tdelta\n")
+    a = {(r["subfamily"], r["orientation"]): r for r in read_tsv(pa)}
+    b = {(r["subfamily"], r["orientation"]): r for r in read_tsv(pb)}
+    out = open(os.path.join(RES, out_name), "w")
+    out.write("subfamily\torientation\tfamily\tlfc_%s\tpadj_%s\tlfc_%s\tpadj_%s\tdelta\n"
+              % (la, la, lb, lb))
     for orient in ("sense", "antisense"):
-        keys = [k for k in a if k in b and k[1] == orient]
+        keys = sorted(k for k in a if k in b and k[1] == orient)
         x = np.array([fnum(a[k]["log2FoldChange"]) for k in keys])
         y = np.array([fnum(b[k]["log2FoldChange"]) for k in keys])
         ok = ~(np.isnan(x) | np.isnan(y))
-        r = float(np.corrcoef(x[ok], y[ok])[0, 1])
+        r = float(np.corrcoef(x[ok], y[ok])[0, 1]) if ok.sum() > 2 else float("nan")
         big = [k for k, xi, yi, o in zip(keys, x, y, ok) if o and abs(xi - yi) > 1]
-        print("  %-9s r=%.3f  n=%d  |delta|>1: %d" % (orient, r, ok.sum(), len(big)))
-        for k in sorted(big, key=lambda k: -abs(fnum(a[k]["log2FoldChange"]) - fnum(b[k]["log2FoldChange"])))[:10]:
-            print("     %-12s %-5s random %6.2f  EM %6.2f"
-                  % (k[0], a[k]["family"], fnum(a[k]["log2FoldChange"]), fnum(b[k]["log2FoldChange"])))
-        rows_out.append(("arms", orient, "pearson_lfc", "%.4f" % r))
-        rows_out.append(("arms", orient, "n_delta_gt1", str(len(big))))
+        print("  %-16s %-9s r=%.3f  n=%d  |delta|>1: %d" % (name, orient, r, ok.sum(), len(big)))
+        for k in sorted(big, key=lambda k: -abs(fnum(a[k]["log2FoldChange"]) - fnum(b[k]["log2FoldChange"])))[:5]:
+            print("     %-12s %-5s %s %6.2f  %s %6.2f" % (
+                k[0], a[k]["family"], la, fnum(a[k]["log2FoldChange"]), lb, fnum(b[k]["log2FoldChange"])))
+        rows_out.append(("arms_" + name, orient, "pearson_lfc", "%.4f" % r))
+        rows_out.append(("arms_" + name, orient, "n_delta_gt1", str(len(big))))
         for k in keys:
             out.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.4f\n" % (
                 k[0], k[1], a[k]["family"], a[k]["log2FoldChange"], a[k]["padj"],
                 b[k]["log2FoldChange"], b[k]["padj"],
                 fnum(b[k]["log2FoldChange"]) - fnum(a[k]["log2FoldChange"])))
     out.close()
+
+
+def check_arms(rows_out):
+    f = "chromatin_retention_deseq2.tsv"
+    rnd, cap, em = os.path.join(RES, f), os.path.join(RES_CAP, f), os.path.join(RES_EM, f)
+    print("== 2. arms (TE-relative log2FC from 07)")
+    compare_arms(rows_out, "random_vs_cap100", rnd, cap, "random", "cap100", "crosscheck_arms_readloss.tsv")
+    compare_arms(rows_out, "cap100_vs_em", cap, em, "cap100", "em", "crosscheck_arms_quant.tsv")
+    compare_arms(rows_out, "random_vs_em", rnd, em, "random", "em", "crosscheck_arms.tsv")
 
 
 def check_kits(rows_out):

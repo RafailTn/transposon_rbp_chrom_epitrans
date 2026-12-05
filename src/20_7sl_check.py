@@ -18,9 +18,13 @@ FOUR MEASURES, per library:
                  intron_opp context (no host transcript in the Alu's direction,
                  where K562 showed the cytoplasmic signal), oriented to the Alu's
                  sense strand, blasted against RN7SL1 and BCYRN1 (sense). Per
-                 read: edits to 7SL/BC200 (mismatches + gap opens + read bases
-                 outside the hit) vs edits to its genomic locus (NM, from
-                 samtools calmd). 7SL/BC200 strictly better = a misplaced
+                 read: edits to 7SL/BC200 (mismatches + gap BASES + read bases
+                 outside the hit) vs edits to its genomic locus (NM from
+                 samtools calmd, which counts indel bases, + soft-clipped
+                 bases), so both sides count the same things. (The first
+                 version counted gap OPENS on the 7SL side against indel bases
+                 on the genome side, and ignored soft clips.) A read that
+                 overlaps copies in both bed files is used once. 7SL/BC200 strictly better = a misplaced
                  Pol III RNA read. Up to MAXREADS reads per library.
   3. concentration  unique (NH==1) fragments per AluY copy (same copies): the
                  share held by the 10 top copies. A broad Alu signal spreads;
@@ -51,11 +55,11 @@ import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "bam")
+BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "bam")
 FASTA = sys.argv[2] if len(sys.argv) > 2 else paths.GENOME_FA
 GTF = sys.argv[3] if len(sys.argv) > 3 else paths.GTF
-DATA = os.path.join(ROOT, "data", "srp")
-CNT = os.path.join(ROOT, "work", "srp_counts")
+DATA = os.path.join(paths.DATA_DIR, "srp")
+CNT = os.path.join(paths.WORK, "srp_counts")
 RES = os.path.join(ROOT, "results")
 THREADS = os.environ.get("THREADS", "16")
 MAXREADS = int(os.environ.get("MAXREADS", "50000"))
@@ -63,15 +67,17 @@ CONTEXTS = ("intergenic", "intron_opp")
 TARGETS = ("RN7SL1", "BCYRN1")        # blast references, sense orientation
 
 
-def samples():
-    out = []
+def runs():
     with open(os.path.join(ROOT, "config", "runs.tsv")) as fh:
-        next(fh)
-        for line in fh:
-            f = line.rstrip("\n").split("\t")
-            if f and f[0]:
-                out.append((f[0], f[1]))
-    return out
+        head = fh.readline().rstrip("\n").split("\t")
+        return [dict(zip(head, l.rstrip("\n").split("\t"))) for l in fh if l.strip()]
+
+
+def samples():
+    return [(r["sample"], r["fraction"]) for r in runs()]
+
+
+KIT = {r["sample"]: r["kit"] for r in runs()}
 
 
 def bam(s):
@@ -122,13 +128,13 @@ def build():
                    check=True, stdout=subprocess.DEVNULL)
 
     ctx = {}
-    with open(os.path.join(ROOT, "data", "te_context.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_context.tsv")) as fh:
         next(fh)
         for line in fh:
             g, c = line.rstrip("\n").split("\t")
             ctx[g] = c
     n = 0
-    with open(os.path.join(ROOT, "data", "te_copy_key.tsv")) as fh, \
+    with open(os.path.join(paths.DATA_DIR, "te_copy_key.tsv")) as fh, \
             open(os.path.join(DATA, "aluy.saf"), "w") as saf, \
             open(os.path.join(DATA, "aluy_plus.bed"), "w") as bp, \
             open(os.path.join(DATA, "aluy_minus.bed"), "w") as bm:
@@ -145,12 +151,17 @@ def build():
 
 
 def fc(s, saf, out, multi):
-    if os.path.exists(out) and os.path.getsize(out):
-        return
     strand = os.environ.get("STRAND_" + s, os.environ.get("STRAND_DEFAULT", "2"))
+    fp = paths.fingerprint(os.path.abspath(__file__), ["fc", "multi=%d" % multi, "s=" + strand],
+                           [saf, bam(s)])
+    if paths.stamp_ok(out, fp):
+        return
     cmd = ["featureCounts", "-F", "SAF", "-T", THREADS, "-p", "--countReadPairs",
-           "-s", strand] + (["-M", "-O"] if multi else []) + ["-a", saf, "-o", out, bam(s)]
+           "-s", strand] + (["-M", "-O"] if multi else []) + ["-a", saf, "-o", out + ".part", bam(s)]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.replace(out + ".part", out)
+    os.replace(out + ".part.summary", out + ".summary")
+    paths.write_stamp(out, fp)
 
 
 def read_fc(path):
@@ -175,15 +186,22 @@ def mapped_pairs(s):
 
 
 def sf_gene():
+    """Gene size factors, each sample from its own cell's folder (results/ for
+    K562, results/<CELL>/ otherwise) -- never from unique/, em/ or other arms."""
     out = {}
-    for d in (RES,) + tuple(os.path.join(RES, x) for x in os.listdir(RES)):
-        p = os.path.join(d, "size_factors.tsv")
-        if os.path.isfile(p) and os.path.dirname(p) != os.path.join(RES, "em"):
-            with open(p) as fh:
-                next(fh)
-                for line in fh:
-                    f = line.rstrip("\n").split("\t")
-                    out[f[0]] = float(f[2])
+    for s, _ in samples():
+        cell = s.split("_")[0]
+        p = os.path.join(RES, "size_factors.tsv") if cell == "K562" else \
+            os.path.join(RES, cell, "size_factors.tsv")
+        if not os.path.isfile(p):
+            continue
+        with open(p) as fh:
+            head = fh.readline().rstrip("\n").split("\t")
+            col = head.index("sf_gene")
+            for line in fh:
+                f = line.rstrip("\n").split("\t")
+                if f[0] == s:
+                    out[s] = float(f[col])
     return out
 
 
@@ -194,9 +212,13 @@ def revcomp(x):
 def origin(s):
     """Read-1 of sense fragments on the AluY copies -> per-read 7SL vs genome."""
     out = os.path.join(CNT, "%s.origin.tsv" % s)
-    if os.path.exists(out) and os.path.getsize(out):
+    fp = paths.fingerprint(os.path.abspath(__file__), ["origin", "max=%d" % MAXREADS],
+                           [os.path.join(DATA, "aluy_plus.bed"), os.path.join(DATA, "aluy_minus.bed"),
+                            os.path.join(DATA, "targets.nsq"), bam(s), FASTA])
+    if paths.stamp_ok(out, fp):
         return out
     reads = []
+    seen = set()              # across both beds: a read overlapping copies on both strands comes once
     # -s 2 libraries: read 1 is antisense to the transcript. Sense RNA of a +
     # copy gives a reverse read 1 (SEQ already in sense orientation); sense RNA
     # of a - copy gives a forward read 1 (SEQ reverse-complemented to sense).
@@ -207,7 +229,6 @@ def origin(s):
                                 stdout=subprocess.PIPE)
         calmd = subprocess.Popen(["samtools", "calmd", "-Q", "-", FASTA], stdin=view.stdout,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        seen = set()
         for line in calmd.stdout:
             if line.startswith("@"):
                 continue
@@ -217,7 +238,8 @@ def origin(s):
             seen.add(f[0])
             tags = dict((t[:2], t[5:]) for t in f[11].rstrip("\n").split("\t"))
             seq = revcomp(f[9]) if flip else f[9]
-            reads.append((f[0], seq, int(tags.get("NM", "0")), int(tags.get("NH", "1"))))
+            clip = sum(int(n) for n, op in re.findall(r"(\d+)([MIDNSHP=X])", f[5]) if op == "S")
+            reads.append((f[0], seq, int(tags.get("NM", "0")) + clip, int(tags.get("NH", "1"))))
         calmd.wait()
         view.wait()
     # Deterministic subsample by read-name hash.
@@ -231,12 +253,13 @@ def origin(s):
     hits = subprocess.run(["blastn", "-task", "blastn", "-word_size", "11", "-evalue", "1e-3",
                            "-strand", "plus", "-num_threads", THREADS,
                            "-db", os.path.join(DATA, "targets"), "-query", fa, "-outfmt",
-                           "6 qseqid sseqid qlen length mismatch gapopen"],
+                           "6 qseqid sseqid qlen qstart qend mismatch gaps"],
                           check=True, capture_output=True, text=True).stdout
     best = {}
     for line in hits.splitlines():
-        q, t, qlen, ln, mm, go = line.split("\t")
-        edits = int(mm) + int(go) + (int(qlen) - int(ln))
+        q, t, qlen, qs, qe, mm, gaps = line.split("\t")
+        # mismatches + gap bases + read bases outside the hit (aligned query span)
+        edits = int(mm) + int(gaps) + (int(qlen) - (int(qe) - int(qs) + 1))
         if q not in best or edits < best[q][1]:
             best[q] = (t, edits)
     with open(out, "w") as fh:
@@ -245,12 +268,17 @@ def origin(s):
             t, e = best.get("r%d" % i, ("none", ""))
             fh.write("%s\t%d\t%d\t%d\t%s\t%s\n" % (name, len(seq), nh, nm, t, e))
     os.remove(fa)
+    paths.write_stamp(out, fp)
     return out
 
 
 def main():
-    if not os.path.exists(os.path.join(DATA, "targets.nsq")):
+    bfp = paths.fingerprint(os.path.abspath(__file__), ["build"],
+                            [FASTA, GTF, os.path.join(paths.DATA_DIR, "te_copy_key.tsv"),
+                             os.path.join(paths.DATA_DIR, "te_context.tsv")])
+    if not paths.stamp_ok(os.path.join(DATA, "targets.nsq"), bfp):
         build()
+        paths.write_stamp(os.path.join(DATA, "targets.nsq"), bfp)
     os.makedirs(CNT, exist_ok=True)
     ss = samples()
     for s, _ in ss:
@@ -299,7 +327,7 @@ def main():
                   % (s, m, tot, 100 * tot / m if m else 0, 100 * share))
 
     # 4. top loci: is the line difference carried by a few copies?
-    tak = [(s, frac) for s, frac in ss if "Takara" in s]
+    tak = [(s, frac) for s, frac in ss if KIT.get(s) == "Takara"]
     uniq = {s: read_fc(os.path.join(CNT, "%s.aluy_unique.txt" % s)) for s, _ in tak}
     top_set = set()
     for s, frac in tak:

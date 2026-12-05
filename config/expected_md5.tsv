@@ -1,0 +1,15 @@
+file	md5	note
+hg38_rmsk.txt.gz	b2e108b535550ba9e3cf83c77417380f	https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/rmsk.txt.gz
+hg38_L1_Alu_SVA_canonical.gtf	86b93da226fff2f611c9a830297cdb19	built by src/rmsk_to_canonical_gtf.sh
+GSM8967189_K562_chrRNA_rep1.txt.gz	0bfd297d1dfe1e1fac803719601b5369	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967189/suppl/GSM8967189_K562_chrRNA_rep1.txt.gz
+GSM8967190_K562_chrRNA_rep2.txt.gz	e2acc8dbcca7327a6c179c077da4b8c8	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967190/suppl/GSM8967190_K562_chrRNA_rep2.txt.gz
+GSM8967220_K562_chr_Takara_rep1.txt.gz	5073f191d49b824221974721c7333dba	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967220/suppl/GSM8967220_K562_chr_Takara_rep1.txt.gz
+GSM8967221_K562_chr_Takara_rep2.txt.gz	dffbca442d06370c07e3dd292f2fe8e7	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967221/suppl/GSM8967221_K562_chr_Takara_rep2.txt.gz
+GSM8967222_K562_cyto_Takara_rep1.txt.gz	38da3b51f7ccd91e3ad8878098706d1c	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967222/suppl/GSM8967222_K562_cyto_Takara_rep1.txt.gz
+GSM8967223_K562_cyto_Takara_rep2.txt.gz	5154eaa40c4a37f1da6919a628c69005	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967223/suppl/GSM8967223_K562_cyto_Takara_rep2.txt.gz
+GSM8967214_MCF7_chr_Takara_rep1.txt.gz	729cc214e63a533dfa67fcf707f5ac99	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967214/suppl/GSM8967214_MCF7_chr_Takara_rep1.txt.gz
+GSM8967215_MCF7_cyto_Takara_rep1.txt.gz	03fa3fa32274d3f6ce70c21b4a3eec34	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967215/suppl/GSM8967215_MCF7_cyto_Takara_rep1.txt.gz
+GSM8967216_T47D_chr_Takara_rep1.txt.gz	9ecdc4c8a7d92069201300ee3306aa48	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967216/suppl/GSM8967216_T47D_chr_Takara_rep1.txt.gz
+GSM8967217_T47D_chr_Takara_rep2.txt.gz	75506ccbb23814bdcb40ea8f45c6b9c0	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967217/suppl/GSM8967217_T47D_chr_Takara_rep2.txt.gz
+GSM8967218_T47D_cyto_Takara_rep1.txt.gz	a0d1f1340b800227097e88cbe7b5748e	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967218/suppl/GSM8967218_T47D_cyto_Takara_rep1.txt.gz
+GSM8967219_T47D_cyto_Takara_rep2.txt.gz	392838f9d8970a1f61a94f4495ee054b	https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM8967nnn/GSM8967219/suppl/GSM8967219_T47D_cyto_Takara_rep2.txt.gz

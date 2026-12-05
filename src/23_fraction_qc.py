@@ -134,7 +134,7 @@ def main():
             c = cls(gid)
             if c:
                 by[c] += v
-        intron = sum(read_fc(os.path.join(GENES, "%s.intron.txt" % sample)).values())
+        intron = sum(read_fc(os.path.join(GENES, "%s.intron.unique.txt" % sample)).values())
         r = {"sample": sample, "fraction": fraction, "cell": sample.split("_")[0],
              "gene_fragments": tot}
         for m in markers:

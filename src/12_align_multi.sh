@@ -20,25 +20,26 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/src/paths.sh"
 IDX="${1:-$STAR_INDEX}"
-FQ="${2:-$ROOT/work/fastq_trimmed}"
-OUT="${3:-$ROOT/work/bam_multi}"
+FQ="${2:-$WORK/fastq_trimmed}"
+OUT="${3:-$WORK/bam_multi}"
 THREADS="${THREADS:-16}"
 
 command -v STAR >/dev/null || { echo "missing STAR" >&2; exit 1; }
 mkdir -p "$OUT"
 
-tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout; do
+tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep run srx layout kit; do
     [ -z "${sample:-}" ] && continue
     bam="$OUT/${sample}.Aligned.out.bam"
-    if [ -s "$bam" ]; then
-        echo "== $sample already aligned, skipping"
-        continue
-    fi
     r1="$FQ/${sample}_1.fastq.gz"
     r2="$FQ/${sample}_2.fastq.gz"
     for f in "$r1" "$r2"; do
         [ -s "$f" ] || { echo "missing $f -- run 01_trim.sh first" >&2; exit 1; }
     done
+    fp=$(fingerprint "$ROOT/src/12_align_multi.sh" "idx=$IDX" -- "$r1" "$r2" "$IDX/SA")
+    if stamp_ok "$bam" "$fp"; then
+        echo "== $sample up to date, skipping"
+        continue
+    fi
     echo "== aligning $sample (all multi-mapper alignments)"
     STAR --runThreadN "$THREADS" \
          --genomeDir "$IDX" \
@@ -50,5 +51,12 @@ tail -n +2 "$ROOT/config/runs.tsv" | while IFS=$'\t' read -r sample fraction rep
          --winAnchorMultimapNmax 100 \
          --alignEndsType EndToEnd \
          --outSAMattributes NH HI AS nM \
-         --outFileNamePrefix "$OUT/${sample}."
+         --outTmpDir "$TMPDIR/star_multi_${sample}_$$" \
+         --outFileNamePrefix "$OUT/${sample}.part."
+    samtools quickcheck "$OUT/${sample}.part.Aligned.out.bam"
+    for f in Aligned.out.bam Log.final.out Log.out SJ.out.tab; do
+        mv "$OUT/${sample}.part.$f" "$OUT/${sample}.$f"
+    done
+    rm -f "$OUT/${sample}.part.Log.progress.out"
+    stamp_write "$bam" "$fp"
 done

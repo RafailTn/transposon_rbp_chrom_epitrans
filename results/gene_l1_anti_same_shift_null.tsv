@@ -1,4 +1,2 @@
-unit	n_genes	obs_log2_mh	null_mean	null_sd	excess	z	p_emp	median_score18
-L1	749	0.9114	0.0515	0.4189	0.8599	2.053	0.03197	0.3380
-L1ME	207	1.2620	0.3689	0.9135	0.8931	0.978	0.24476	-0.0744
-L1PA	155	0.5474	0.1373	0.5405	0.4101	0.759	0.40759	0.0842
+unit	n_genes	obs_log2_mh	null_mean	null_sd	excess	excess_lo	excess_hi	excess_rep1	excess_rep2	p_emp	median_score18
+L1	269	0.4752	0.0141	0.2371	0.4611	0.0240	1.0012	0.4150	0.5485	0.05994	-0.2032

@@ -17,11 +17,19 @@
 #
 #   2. MATCHED CONTROLS for every Hallmark set (the pre-specified family of
 #      tests), plus a few named non-Hallmark candidates that are reported as
-#      exploratory (padj NA): each member gets its K nearest non-members in
-#      (log chromatin expr, log cytoplasm expr, log gene length), standardised;
-#      the set's mean statistic is compared with the mean over matched controls,
-#      and an empirical p-value comes from redrawing one control per member
-#      10,000 times.
+#      exploratory (padj NA). Genes are put in joint strata of chromatin expr x
+#      cytoplasm expr (quartiles) x gene length x Alu depth (tertiles); each
+#      member's control pool is every non-member of its stratum (or, below
+#      MINPOOL, its 30 nearest non-members on the standardised covariates). A
+#      null set draws one control per member, B = 10,000 times; the statistic is
+#      the 10% trimmed mean of the ranking metric, so one extreme gene class
+#      (histones) cannot carry a set. The first version used each member's 10
+#      nearest neighbours as a FIXED pool, so null sets recycled a few hundred
+#      genes and the null variance was too small; it also ignored Alu depth,
+#      which the score depends on.
+#
+# RANKING METRIC: score_shrunk from 18 (shrunken score, not the depth-driven
+# Wald stat), for both the stratified GSEA and the matched sets.
 #
 # BH runs over the Hallmark sets only. An earlier version tested 12 sets picked
 # after looking at 18's raw GSEA (TGF-beta among them) and ran BH over those;
@@ -70,12 +78,14 @@ libs <- paste0(cell, c("_chr_Takara_rep1", "_chr_Takara_rep2",
 sf <- read.delim(file.path(res_dir, "size_factors.tsv"), row.names = 1)[libs, "sf_gene"]
 cnt <- read.delim(file.path(res_dir, sprintf("gene_%s_counts.tsv", tag)), check.names = FALSE)
 ret <- read.delim(file.path(res_dir, sprintf("gene_%s_retention.tsv", tag)))
-ret <- ret[!is.na(ret$stat), ]
+ret <- ret[!is.na(ret$score_shrunk), ]
 d <- merge(ret, cnt, by = c("gene_id", "gene_name", paste0("n_", te)))
+d$metric <- d$score_shrunk
 nexpr <- sweep(as.matrix(d[, paste0("expr_", libs)]), 2, sf, "/")
 d$x_chr <- log10(rowMeans(nexpr[, 1:2]) + 1)
 d$x_cyto <- log10(rowMeans(nexpr[, 3:4]) + 1)
 d$x_len <- log10(d$gene_len)
+d$x_dep <- log10(rowSums(as.matrix(d[, paste0(te, "_", libs)])) + 1)
 d$ens <- sub("\\..*$", "", d$gene_id)
 cat(sprintf("%d genes\n", nrow(d)))
 
@@ -92,13 +102,13 @@ within_score <- function(stat, strata) {
 q <- function(x, n) cut(x, unique(quantile(x, seq(0, 1, length.out = n + 1))), include.lowest = TRUE)
 d$strat_expr <- q(d$x_cyto, 10)
 d$strat_joint <- interaction(q(d$x_chr, 5), q(d$x_cyto, 5), q(d$x_len, 3), drop = TRUE)
-d$z_expr <- within_score(d$stat, d$strat_expr)
-d$z_joint <- within_score(d$stat, d$strat_joint)
+d$z_expr <- within_score(d$metric, d$strat_expr)
+d$z_joint <- within_score(d$metric, d$strat_joint)
 
-cat("\nSpearman with covariates (raw stat -> within-decile -> within joint strata):\n")
-for (v in c("x_chr", "x_cyto", "x_len")) {
+cat("\nSpearman with covariates (score_shrunk -> within-decile -> within joint strata):\n")
+for (v in c("x_chr", "x_cyto", "x_len", "x_dep")) {
   cat(sprintf("  %-7s %+.3f  %+.3f  %+.3f\n", v,
-              cor(d$stat, d[[v]], method = "spearman"),
+              cor(d$metric, d[[v]], method = "spearman"),
               cor(d$z_expr, d[[v]], method = "spearman"),
               cor(d$z_joint, d[[v]], method = "spearman")))
 }
@@ -127,7 +137,9 @@ for (which in c("z_expr", "z_joint")) {
 }
 gs <- do.call(rbind, all_res)
 gs <- gs[order(gs$statistic, gs$collection, gs$padj), ]
-write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge")],
+gs$msigdbr_version <- as.character(packageVersion("msigdbr"))
+write.table(gs[, c("statistic", "collection", "pathway", "size", "NES", "pval", "padj", "leadingEdge",
+                   "msigdbr_version")],
             file.path(res_dir, sprintf("gene_%s_gsea_matched.tsv", tag)), sep = "\t", quote = FALSE, row.names = FALSE)
 for (which in c("z_expr", "z_joint")) {
   for (coll in names(sets)) {
@@ -149,28 +161,38 @@ cand <- c("HALLMARK_MYC_TARGETS_V1", "HALLMARK_OXIDATIVE_PHOSPHORYLATION",
           "GOBP_RIBOSOME_BIOGENESIS", "REACTOME_MRNA_SPLICING")
 pool <- c(sets$H, sets$GOBP, sets$REACTOME)
 cand <- union(names(sets$H), cand)
-X <- scale(as.matrix(d[, c("x_chr", "x_cyto", "x_len")]))
-K <- 10
+X <- scale(as.matrix(d[, c("x_chr", "x_cyto", "x_len", "x_dep")]))
+strat_m <- as.integer(interaction(q(d$x_chr, 4), q(d$x_cyto, 4), q(d$x_len, 3), q(d$x_dep, 3), drop = TRUE))
+MINPOOL <- 10
+KNN <- 30
 B <- 10000
+TRIM <- 0.1
+tmean <- function(x) mean(x, trim = TRIM)
 rows <- list()
-cat(sprintf("\n== matched controls (K=%d nearest non-members on chr expr, cyto expr, length)\n", K))
-cat(sprintf("  %-38s %4s %8s %8s %7s %9s\n", "set", "n", "mean_set", "mean_ctl", "diff", "p_emp"))
+cat(sprintf("\n== matched controls (strata: chr x cyto expr quartiles x length x %s depth tertiles; %d%%-trimmed mean)\n",
+            family, round(100 * TRIM)))
+cat(sprintf("  %-38s %4s %8s %8s %7s %9s\n", "set", "n", "tm_set", "tm_null", "diff", "p_emp"))
 for (nm in cand) {
   mem <- which(d$ens %in% pool[[nm]])
   if (length(mem) < 10) next
-  non <- setdiff(seq_len(nrow(d)), mem)
-  ctl <- t(vapply(mem, function(i) {
-    dd <- colSums((t(X[non, , drop = FALSE]) - X[i, ])^2)
-    non[order(dd)[1:K]]
-  }, integer(K)))
-  ms <- mean(d$stat[mem])
-  mc <- mean(d$stat[ctl])
-  draws <- replicate(B, mean(d$stat[ctl[cbind(seq_along(mem), sample.int(K, length(mem), TRUE))]]))
-  # Two-sided: how often does a random matched-control set sit as far from the
-  # control mean as the real set does.
-  p <- (sum(abs(draws - mc) >= abs(ms - mc)) + 1) / (B + 1)
-  rows[[length(rows) + 1]] <- data.frame(set = nm, n = length(mem), mean_set = ms,
-                                         mean_ctl = mc, diff = ms - mc, p_emp = p)
+  isnon <- !(seq_len(nrow(d)) %in% mem)
+  # one column of B control draws per member
+  draw <- vapply(mem, function(i) {
+    pl <- which(isnon & strat_m == strat_m[i])
+    if (length(pl) < MINPOOL) {
+      non <- which(isnon)
+      dd <- colSums((t(X[non, , drop = FALSE]) - X[i, ])^2)
+      pl <- non[order(dd)[1:KNN]]
+    }
+    pl[sample.int(length(pl), B, TRUE)]
+  }, integer(B))
+  vals <- matrix(d$metric[draw], nrow = B)
+  null <- apply(vals, 1, tmean)
+  ms <- tmean(d$metric[mem])
+  mc <- mean(null)
+  p <- (sum(abs(null - mc) >= abs(ms - mc)) + 1) / (B + 1)
+  rows[[length(rows) + 1]] <- data.frame(set = nm, n = length(mem), tmean_set = ms,
+                                         tmean_null = mc, null_sd = sd(null), diff = ms - mc, p_emp = p)
   cat(sprintf("  %-38s %4d %8.2f %8.2f %+7.2f %9.4f\n", substr(nm, 1, 38), length(mem), ms, mc, ms - mc, p))
 }
 ms_tab <- do.call(rbind, rows)
@@ -185,7 +207,7 @@ write.table(ms_tab, file.path(res_dir, sprintf("gene_%s_matched_sets.tsv", tag))
 gfile <- file.path(res_dir, sprintf("gene_%s_group_retention.tsv", tag))
 if (file.exists(gfile)) {
   gret <- read.delim(gfile)
-  gret <- gret[!is.na(gret$stat), ]
+  gret <- gret[!is.na(gret$score_shrunk), ]
   cov_g <- cnt
   nx <- sweep(as.matrix(cov_g[, paste0("expr_", libs)]), 2, sf, "/")
   cov_g <- data.frame(gene_id = cov_g$gene_id, x_chr = log10(rowMeans(nx[, 1:2]) + 1),
@@ -194,7 +216,7 @@ if (file.exists(gfile)) {
   for (g in unique(gret$group)) {
     dg <- merge(gret[gret$group == g, ], cov_g, by = "gene_id")
     dg$ens <- sub("\\..*$", "", dg$gene_id)
-    dg$z_joint <- within_score(dg$stat, interaction(q(dg$x_chr, 5), q(dg$x_cyto, 5),
+    dg$z_joint <- within_score(dg$score_shrunk, interaction(q(dg$x_chr, 5), q(dg$x_cyto, 5),
                                                      q(dg$x_len, 3), drop = TRUE))
     symg <- setNames(dg$gene_name, dg$ens)
     s <- setNames(dg$z_joint, dg$ens)

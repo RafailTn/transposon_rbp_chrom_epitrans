@@ -17,11 +17,20 @@ carry such reads; young AluY mostly are not, and drop out by construction.
 Per gene, on the gene's strand (-s 2, --countReadPairs):
   ALU     the gene's intron_same Alu copies (copy midpoint inside exactly one
           protein_coding/lncRNA gene body on that strand)
-  INTRON  the gene's introns MINUS every TE copy (any family, either strand),
-          minus exons of all gene types widened by EXON_MARGIN (300 bp) on each
-          side, and the rDNA mask -- the baseline is non-repeat intronic RNA
-          from the same pre-mRNA, away from exon edges
+  INTRON  the gene's introns minus the clean-baseline mask shared with 08
+          (08_context.Baseline): every RepeatMasker repeat of any class, exons
+          of every gene type on both strands widened by EXON_MARGIN, the rDNA
+          block, and for anti_* channels the padded opposite-strand bodies of
+          every gene type. The baseline is non-repeat intronic RNA from the same
+          pre-mRNA, away from exon edges.
 Intronic sequence shared by two same-strand genes is dropped from both.
+
+COUNTING. TE and INTRON features are counted in ONE featureCounts run over a
+combined SAF (ids T|<gene>|<lineage> and I|<gene>) with --largestOverlap and
+--fracOverlap 0.5: a fragment goes to at most one feature, the one it overlaps
+most, and only if at least half its bases lie in it. The first version counted
+TE and intron separately with any 1-bp overlap, so a fragment spanning a copy
+and its flank counted in both, and unique "TE" fragments were mostly flank.
 
 Writes data/gene_alu/{alu,intron}.saf, counts in work/gene_alu_counts/, and
 results/gene_alu_counts.tsv with covariates (gene length, intron bp, n Alu,
@@ -74,7 +83,7 @@ import paths  # noqa: E402  (src/paths.py: project-relative, env-overridable)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # project root; scripts live in src/
-BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "work", "bam")
+BAMDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.WORK, "bam")
 GTF = sys.argv[2] if len(sys.argv) > 2 else paths.GTF
 FAMILY = os.environ.get("FAMILY", "Alu")
 TE = FAMILY.lower()                   # file and column prefix: alu, l1
@@ -86,8 +95,8 @@ CONTEXT = "intron_same" if CHANNEL.endswith("_same") else "intron_opp"
 ANTI = CHANNEL.startswith("anti")
 CHAN = "" if CHANNEL == "host_same" else "_" + CHANNEL
 TAG = TE + CHAN + ("_" + ARM if ARM else "")   # file tag; column prefix stays TE
-DATA = os.path.join(ROOT, "data", "gene_%s%s" % (TE, CHAN))
-CNT = os.path.join(ROOT, "work", "gene_%s_counts" % TAG)
+DATA = os.path.join(paths.DATA_DIR, "gene_%s%s" % (TE, CHAN))
+CNT = os.path.join(paths.WORK, "gene_%s_counts" % TAG)
 CELL = os.environ.get("CELL", "K562")
 # Summaries use the <CELL>_* samples only and write to results/ for K562,
 # results/<CELL>/ otherwise (as 06); counting still covers every runs.tsv sample.
@@ -97,8 +106,9 @@ THREADS = os.environ.get("THREADS", "16")
 # exon-flanking intron pieces carry mature-mRNA reads (unannotated exon extensions,
 # alternative splice sites, retained introns): in the top OXPHOS genes those
 # pieces held 97% of the cytoplasmic "intron" reads and made the baseline look
-# cytoplasmic, inflating the score. Changing it means deleting DATA and CNT.
-EXON_MARGIN = int(os.environ.get("EXON_MARGIN", "300"))
+# cytoplasmic, inflating the score. Defined once, in 08 (ctx.EXON_MARGIN, set
+# below once 08 is loaded); DATA and CNT are stamped on it, so changing it
+# rebuilds both.
 
 # Lineages per family, as (covariate column, subfamily prefixes). First match
 # wins, so L1PA must precede the L1P catch-all and the L1M* lineages the
@@ -123,6 +133,7 @@ ctx = importlib.util.module_from_spec(_spec)
 _argv, sys.argv = sys.argv, sys.argv[:1]
 _spec.loader.exec_module(ctx)
 sys.argv = _argv
+EXON_MARGIN = ctx.EXON_MARGIN
 
 
 def samples():
@@ -134,15 +145,12 @@ def samples():
 def build():
     os.makedirs(DATA, exist_ok=True)
     genes = {}                                   # gene_id -> (chrom, strand, s, e, name)
-    all_exons = defaultdict(list)
     with gzip.open(GTF, "rt") as fh:
         for line in fh:
             if line.startswith("#"):
                 continue
             f = line.rstrip("\n").split("\t")
-            if f[2] == "exon":
-                all_exons[(f[0], f[6])].append([int(f[3]), int(f[4])])
-            elif f[2] == "gene" and ctx.attr(f[8], "gene_type") in ctx.GENE_TYPES:
+            if f[2] == "gene" and ctx.attr(f[8], "gene_type") in ctx.GENE_TYPES:
                 if not f[0].startswith("chr") or f[0] == "chrM":
                     continue
                 genes[ctx.attr(f[8], "gene_id")] = (f[0], f[6], int(f[3]), int(f[4]),
@@ -162,20 +170,18 @@ def build():
             depth += d
             start = pos
 
-    te_all = defaultdict(list)
     tes = []
     ctx_lab = {}
-    with open(os.path.join(ROOT, "data", "te_context.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_context.tsv")) as fh:
         next(fh)
         for line in fh:
             g, c = line.rstrip("\n").split("\t")
             ctx_lab[g] = c
-    with open(os.path.join(ROOT, "data", "te_copy_key.tsv")) as fh:
+    with open(os.path.join(paths.DATA_DIR, "te_copy_key.tsv")) as fh:
         next(fh)
         for line in fh:
             gid, sub, fam, chrom, s, e, strand = line.rstrip("\n").split("\t")
             s, e = int(s), int(e)
-            te_all[chrom].append([s, e])
             if fam == FAMILY and ctx_lab[gid] == CONTEXT:
                 # Keyed by the HOST strand: the copy's own for intron_same,
                 # the opposite for intron_opp.
@@ -201,20 +207,20 @@ def build():
                 te_gene[active[0][2]].append((chrom, s, e, strand, sub))
 
     # anti_* channels: reads against the host must not be another gene's
-    # pre-mRNA, so drop copies that overlap any gene body on the anti-host strand
-    # and mask those bodies from the baseline below.
-    anti_body = {}
+    # pre-mRNA, so drop copies that overlap a (padded) gene body of any type on
+    # the anti-host strand; Baseline masks the same bodies from the baseline.
+    base = ctx.Baseline(GTF)
     if ANTI:
-        for (c, st), v in by_cs.items():
-            k = (c, "-" if st == "+" else "+")
-            anti_body[k] = ctx.merge([[s, e] for s, e, _ in v])
-        abs_ = {k: [x[0] for x in v] for k, v in anti_body.items()}
+        anti_body, abs_ = {}, {}
         for g in list(te_gene):
             keep = []
             for chrom, s, e, strand, sub in te_gene[g]:
-                st = abs_.get((chrom, strand), [])
-                i = bisect.bisect_right(st, e) - 1
-                if i >= 0 and anti_body[(chrom, strand)][i][1] >= s:
+                k = (chrom, strand)
+                if k not in anti_body:
+                    anti_body[k] = base.anti_bodies(chrom, strand)
+                    abs_[k] = [x[0] for x in anti_body[k]]
+                i = bisect.bisect_right(abs_[k], e) - 1
+                if i >= 0 and anti_body[k][i][1] >= s:
                     continue
                 keep.append((chrom, s, e, strand, sub))
             if keep:
@@ -233,14 +239,17 @@ def build():
     masks = {}
     for k in by_cs:
         chrom, strand = k
-        masks[k] = ctx.merge([[s - EXON_MARGIN, e + EXON_MARGIN] for s, e in all_exons.get(k, [])]
-                             + shared.get(k, []) + te_all.get(chrom, [])
-                             + [[a, b] for mc, a, b in ctx.RDNA_MASK if mc == chrom]
-                             + (anti_body.get(k, []) if ANTI else []))
+        masks[k] = ctx.merge(list(base.mask(chrom, strand, anti=ANTI)) + shared.get(k, []))
     mstarts = {k: [x[0] for x in v] for k, v in masks.items()}
     cov = open(os.path.join(DATA, "covariates.tsv"), "w")
     cov.write("\t".join(["gene_id", "gene_name", "gene_len", "intron_bp", "n_" + TE]
                          + ["n_" + name for name, _ in GROUPS]) + "\n")
+    comb = open(os.path.join(DATA, "combined.saf"), "w")
+    comb.write("GeneID\tChr\tStart\tEnd\tStrand\n")
+    with open(os.path.join(DATA, "%s.saf" % TE)) as fh:
+        next(fh)
+        for line in fh:
+            comb.write("T|" + line)
     with open(os.path.join(DATA, "intron.saf"), "w") as fh:
         fh.write("GeneID\tChr\tStart\tEnd\tStrand\n")
         for g in sorted(te_gene):
@@ -252,16 +261,27 @@ def build():
             bp = sum(b - a + 1 for a, b in ivs)
             for a, b in ivs:
                 fh.write("%s\t%s\t%d\t%d\t%s\n" % (g, chrom, a, b, strand))
+                comb.write("I|%s\t%s\t%d\t%d\t%s\n" % (g, chrom, a, b, strand))
             grp = [group_of(x[4]) for x in te_gene[g]]
             cov.write("\t".join([g, name, str(e - s + 1), str(bp), str(len(grp))]
                                  + [str(grp.count(n)) for n, _ in GROUPS]) + "\n")
     cov.close()
+    comb.close()
     print("%s: %d genes carry %s %s copies assigned to a single gene (%d copies)"
           % (CHANNEL, len(te_gene), CONTEXT, FAMILY, sum(len(v) for v in te_gene.values())))
 
 
+def build_fp():
+    return paths.fingerprint(__file__, ["margin=%d" % EXON_MARGIN, "channel=" + CHANNEL,
+                                        "family=" + FAMILY, "pad=%d" % ctx.ANTI_PAD],
+                             [GTF, ctx.RMSK, os.path.join(paths.DATA_DIR, "te_context.tsv"),
+                              os.path.join(paths.DATA_DIR, "te_copy_key.tsv"),
+                              os.path.join(HERE, "08_context.py")])
+
+
 def count():
     os.makedirs(CNT, exist_ok=True)
+    saf = os.path.join(DATA, "combined.saf")
     for s in samples():
         bam = os.path.join(BAMDIR, "%s.Aligned.sortedByCoord.out.bam" % s)
         if not os.path.exists(bam):
@@ -271,16 +291,19 @@ def count():
         strand = os.environ.get("STRAND_" + s, os.environ.get("STRAND_DEFAULT", "2"))
         if ANTI:
             strand = str(3 - int(strand))
-        for kind in (TE, "intron"):
-            out = os.path.join(CNT, "%s.%s.txt" % (s, kind))
-            if os.path.exists(out) and os.path.getsize(out):
-                continue
-            print("== %s %s" % (s, kind), flush=True)
-            # No -M: unique (NH==1) fragments only -- see the docstring.
-            subprocess.run(["featureCounts", "-F", "SAF", "-T", THREADS, "-p",
-                            "--countReadPairs", "-s", strand,
-                            "-a", os.path.join(DATA, kind + ".saf"), "-o", out, bam],
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out = os.path.join(CNT, "%s.combined.txt" % s)
+        fp = paths.fingerprint(__file__, ["s=" + strand], [bam, saf])
+        if paths.stamp_ok(out, fp):
+            continue
+        print("== %s" % s, flush=True)
+        # No -M: unique (NH==1) fragments only -- see the docstring.
+        subprocess.run(["featureCounts", "-F", "SAF", "-T", THREADS, "-p",
+                        "--countReadPairs", "-s", strand, "--largestOverlap",
+                        "--fracOverlap", "0.5", "-a", saf, "-o", out + ".part", bam],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.replace(out + ".part", out)
+        os.replace(out + ".part.summary", out + ".summary")
+        paths.write_stamp(out, fp)
 
 
 def read_fc(path):
@@ -296,20 +319,21 @@ def read_fc(path):
 
 def assemble():
     ss = [s for s in samples() if s.startswith(CELL + "_")
-          and os.path.exists(os.path.join(CNT, "%s.%s.txt" % (s, TE)))]
-    # TE ids are <gene>|<lineage>; the per-gene table sums lineages. A fragment
-    # spanning two adjacent copies of different lineages in one gene is
-    # ambiguous to featureCounts and left out, a small loss beside unique-only.
-    raw = {s: read_fc(os.path.join(CNT, "%s.%s.txt" % (s, TE))) for s in ss}
+          and os.path.exists(os.path.join(CNT, "%s.combined.txt" % s))]
+    # Combined ids: T|<gene>|<lineage> and I|<gene>. The per-gene table sums
+    # lineages; a fragment goes to the single feature it overlaps most.
     te = {s: defaultdict(int) for s in ss}
     grp = {s: defaultdict(int) for s in ss}
+    intr = {s: defaultdict(int) for s in ss}
     for s in ss:
-        for k, v in raw[s].items():
-            te[s][k.split("|")[0]] += v
-            if "|" in k:
-                grp[s][k] += v
-    intr = {s: read_fc(os.path.join(CNT, "%s.intron.txt" % s)) for s in ss}
-    expr = {s: read_fc(os.path.join(ROOT, "work", "gene_counts", "%s.genes.txt" % s)) for s in ss}
+        for k, v in read_fc(os.path.join(CNT, "%s.combined.txt" % s)).items():
+            kind, rest = k.split("|", 1)
+            if kind == "T":
+                te[s][rest.split("|")[0]] += v
+                grp[s][rest] += v
+            else:
+                intr[s][rest] += v
+    expr = {s: read_fc(os.path.join(paths.WORK, "gene_counts", "%s.genes.txt" % s)) for s in ss}
     with open(os.path.join(DATA, "covariates.tsv")) as fh:
         head = fh.readline().rstrip("\n").split("\t")
         cov = [dict(zip(head, l.rstrip("\n").split("\t"))) for l in fh]
@@ -331,14 +355,20 @@ def assemble():
             for k in keys:
                 fh.write("\t".join(k.split("|") + [str(grp[s].get(k, 0)) for s in ss]) + "\n")
         print("wrote %s" % gout)
-    tak = [s for s in ss if "Takara" in s]
+    with open(os.path.join(ROOT, "config", "runs.tsv")) as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+        kit = {r["sample"]: r["kit"] for r in
+               (dict(zip(head, l.rstrip("\n").split("\t"))) for l in fh if l.strip())}
+    tak = [s for s in ss if kit.get(s) == "Takara"]
     print("unique fragments, Takara:")
     for s in tak:
         print("  %-24s %s %10d  intron %12d" % (s, TE, sum(te[s].values()), sum(intr[s].values())))
     print("wrote %s" % out)
 
 if __name__ == "__main__":
-    if not os.path.exists(os.path.join(DATA, "covariates.tsv")):
+    fp = build_fp()
+    if not paths.stamp_ok(os.path.join(DATA, "covariates.tsv"), fp):
         build()
+        paths.write_stamp(os.path.join(DATA, "covariates.tsv"), fp)
     count()
     assemble()
